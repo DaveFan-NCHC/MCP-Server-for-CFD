@@ -1,0 +1,33 @@
+.DS_Store
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*.pyd
+
+# Local virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python tooling caches and reports
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.coverage
+.coverage.*
+htmlcov/
+
+# Packaging and build artifacts
+build/
+dist/
+*.egg-info/
+
+# Project-generated CFD outputs
+jobs/
+test_output.png
+
+# Local Python version pinning helper
+.python-version

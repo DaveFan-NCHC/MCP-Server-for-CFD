@@ -1,0 +1,109 @@
+"""End-to-end test of the CFD MCP server via stdio transport."""
+
+import asyncio
+import json
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+def _extract_json(result) -> dict:
+    """Pull the JSON dict out of a tool's structured/text content."""
+    if getattr(result, "structuredContent", None):
+        return result.structuredContent
+    for block in result.content:
+        if getattr(block, "type", None) == "text":
+            return json.loads(block.text)
+    raise RuntimeError(f"No JSON content in result: {result}")
+
+
+async def main() -> None:
+    here = Path(__file__).parent
+    params = StdioServerParameters(
+        command="uv",
+        args=["run", "python", "server.py"],
+        cwd=str(here),
+    )
+
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+
+            tools = await session.list_tools()
+            print("=" * 60)
+            print(f"Connected. Found {len(tools.tools)} tools:")
+            for t in tools.tools:
+                print(f"  - {t.name}")
+            print("=" * 60)
+
+            # Step 1: Geometry
+            print("\n[1/5] generate_airfoil_geometry(naca_code='0012')")
+            r1 = await session.call_tool(
+                "generate_airfoil_geometry",
+                {"naca_code": "0012", "chord_length": 1.0},
+            )
+            d1 = _extract_json(r1)
+            print(json.dumps(d1, indent=2))
+            assert d1["status"] == "success", d1
+
+            # Step 2: Mesh
+            print("\n[2/5] generate_2d_mesh(...)")
+            r2 = await session.call_tool(
+                "generate_2d_mesh",
+                {"geometry_file": d1["file_path"], "mesh_density": "medium"},
+            )
+            d2 = _extract_json(r2)
+            print(json.dumps(d2, indent=2))
+            assert d2["status"] == "success", d2
+
+            # Step 3: Solve
+            print("\n[3/5] run_cfd_solver(velocity=30, aoa=5)")
+            r3 = await session.call_tool(
+                "run_cfd_solver",
+                {
+                    "mesh_file": d2["mesh_file"],
+                    "velocity": 30.0,
+                    "angle_of_attack": 5.0,
+                },
+            )
+            d3 = _extract_json(r3)
+            print(json.dumps(d3, indent=2))
+            assert "job_id" in d3, d3
+
+            # Step 4: Check
+            print(f"\n[4/5] check_solver_results(job_id={d3['job_id']})")
+            r4 = await session.call_tool(
+                "check_solver_results", {"job_id": d3["job_id"]}
+            )
+            d4 = _extract_json(r4)
+            print(json.dumps(d4, indent=2))
+            assert d4["is_converged"], d4
+
+            # Step 5: Visualize
+            print(f"\n[5/5] visualize_cfd_results(job_id={d3['job_id']})")
+            r5 = await session.call_tool(
+                "visualize_cfd_results",
+                {"job_id": d3["job_id"], "variable": "pressure", "plot_type": "contour"},
+            )
+            # Image content comes back as a content block with base64 data.
+            img_blocks = [b for b in r5.content if getattr(b, "type", None) == "image"]
+            if not img_blocks:
+                raise RuntimeError(f"No image returned: {r5}")
+            import base64
+            png_bytes = base64.b64decode(img_blocks[0].data)
+            out_png = here / "test_output.png"
+            out_png.write_bytes(png_bytes)
+            print(f"Image saved: {out_png} ({len(png_bytes)} bytes)")
+
+            print("\n" + "=" * 60)
+            print("ALL 5 STEPS PASSED")
+            print(f"  CL = {d4['cl']:.4f}")
+            print(f"  CD = {d4['cd']:.4f}")
+            print(f"  CM = {d4['cm']:.4f}")
+            print(f"  Image: {out_png}")
+            print("=" * 60)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
