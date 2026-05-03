@@ -27,13 +27,40 @@ from mcp.server.fastmcp import FastMCP, Image  # noqa: E402
 # ---------------------------------------------------------------------------
 # Setup
 # ---------------------------------------------------------------------------
-mcp = FastMCP("cfd-server")
+# host="0.0.0.0" 讓 Docker 裡的 OpenWebUI 也能透過 host.docker.internal 連進來
+# port=8765 自己挑，避開 8000/8080 之類的常見埠
+mcp = FastMCP("cfd-server", host="0.0.0.0", port=8765)
 
 WORKSPACE = Path(__file__).parent / "jobs"
 WORKSPACE.mkdir(exist_ok=True)
 
 # In-memory job store. Fine for PoC.
 JOBS: dict[str, dict] = {}
+
+
+def _resolve_in_workspace(path_str: str, suffix: str | None = None) -> Path | None:
+    """Best-effort lookup so the LLM doesn't have to thread exact paths.
+
+    1. If `path_str` exists as-is, return it.
+    2. Otherwise search WORKSPACE recursively for a basename match.
+    3. As last resort, return the most recently modified file with `suffix`.
+    """
+    p = Path(path_str)
+    if p.exists():
+        return p
+    basename = p.name
+    matches = list(WORKSPACE.rglob(basename))
+    if matches:
+        return matches[0]
+    if suffix:
+        candidates = sorted(
+            WORKSPACE.rglob(f"*{suffix}"),
+            key=lambda f: f.stat().st_mtime,
+            reverse=True,
+        )
+        if candidates:
+            return candidates[0]
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -92,11 +119,12 @@ def generate_2d_mesh(
         domain_size: Far-field size, multiples of chord length.
         mesh_density: One of "coarse", "medium", "fine".
     """
-    if not Path(geometry_file).exists():
+    geom_path = _resolve_in_workspace(geometry_file, suffix=".dat")
+    if geom_path is None:
         return {"status": "error", "message": f"Geometry not found: {geometry_file}"}
 
     cell_count = {"coarse": 8000, "medium": 25000, "fine": 80000}[mesh_density]
-    mesh_path = Path(geometry_file).parent / f"mesh_{mesh_density}.msh"
+    mesh_path = geom_path.parent / f"mesh_{mesh_density}.msh"
     mesh_path.write_text(f"# mock mesh, density={mesh_density}\n")
 
     return {
@@ -125,8 +153,8 @@ def run_cfd_solver(
         angle_of_attack: AoA in degrees.
         max_iterations: Ignored in PoC (kept for API compatibility).
     """
-    mesh_path = Path(mesh_file)
-    if not mesh_path.exists():
+    mesh_path = _resolve_in_workspace(mesh_file, suffix=".msh")
+    if mesh_path is None:
         return {"status": "error", "message": f"Mesh not found: {mesh_file}"}
 
     # Find the .dat file in the same directory.
@@ -172,10 +200,18 @@ def run_cfd_solver(
 # Tool 4: Check results
 # ---------------------------------------------------------------------------
 @mcp.tool()
-def check_solver_results(job_id: str) -> dict:
-    """Check solver status and retrieve CL/CD."""
+def check_solver_results(job_id: str = "") -> dict:
+    """Check solver status and retrieve CL/CD.
+
+    Args:
+        job_id: The exact job_id returned by run_cfd_solver.
+                If empty or unknown, falls back to the most recent job.
+    """
     if job_id not in JOBS:
-        return {"status": "failed", "message": f"Unknown job_id: {job_id}"}
+        if not JOBS:
+            return {"status": "failed", "message": "No jobs have been run yet."}
+        # Fallback: use the most recently created job.
+        job_id = list(JOBS.keys())[-1]
 
     j = JOBS[job_id]
     return {
@@ -192,13 +228,20 @@ def check_solver_results(job_id: str) -> dict:
 # ---------------------------------------------------------------------------
 @mcp.tool()
 def visualize_cfd_results(
-    job_id: str,
+    job_id: str = "",
     variable: Literal["pressure", "velocity", "mach"] = "pressure",
     plot_type: Literal["contour", "streamline"] = "contour",
 ) -> Image:
-    """Render airfoil + result annotations. (PoC: simplified plot.)"""
+    """Render airfoil + result annotations. (PoC: simplified plot.)
+
+    Args:
+        job_id: The exact job_id returned by run_cfd_solver.
+                If empty or unknown, falls back to the most recent job.
+    """
     if job_id not in JOBS:
-        raise ValueError(f"Unknown job_id: {job_id}")
+        if not JOBS:
+            raise ValueError("No jobs have been run yet.")
+        job_id = list(JOBS.keys())[-1]
 
     j = JOBS[job_id]
     af = asb.Airfoil(name=f"naca{j['naca_code']}")
@@ -229,5 +272,11 @@ def visualize_cfd_results(
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+# 支援兩種啟動方式：
+#   uv run python server.py              → streamable-http (給 OpenWebUI 用)
+#   uv run python server.py stdio        → stdio (給 MCP Inspector / test_client.py 用)
 if __name__ == "__main__":
-    mcp.run()
+    import sys
+
+    transport = sys.argv[1] if len(sys.argv) > 1 else "streamable-http"
+    mcp.run(transport=transport)

@@ -22,7 +22,7 @@ async def main() -> None:
     here = Path(__file__).parent
     params = StdioServerParameters(
         command="uv",
-        args=["run", "python", "server.py"],
+        args=["run", "python", "server.py", "stdio"],
         cwd=str(here),
     )
 
