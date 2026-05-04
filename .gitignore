@@ -28,6 +28,21 @@ dist/
 # Project-generated CFD outputs
 jobs/
 test_output.png
+test_output_*.png
 
 # Local Python version pinning helper
 .python-version
+
+# Secrets — NEVER commit
+.webui_secret_key
+.env
+.env.*
+*.key
+*.pem
+secrets/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
