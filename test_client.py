@@ -80,28 +80,35 @@ async def main() -> None:
             print(json.dumps(d4, indent=2))
             assert d4["is_converged"], d4
 
-            # Step 5: Visualize
-            print(f"\n[5/5] visualize_cfd_results(job_id={d3['job_id']})")
-            r5 = await session.call_tool(
-                "visualize_cfd_results",
-                {"job_id": d3["job_id"], "variable": "pressure", "plot_type": "contour"},
-            )
-            # Image content comes back as a content block with base64 data.
-            img_blocks = [b for b in r5.content if getattr(b, "type", None) == "image"]
-            if not img_blocks:
-                raise RuntimeError(f"No image returned: {r5}")
+            # Step 5: Visualize — try every plot_kind
             import base64
-            png_bytes = base64.b64decode(img_blocks[0].data)
-            out_png = here / "test_output.png"
-            out_png.write_bytes(png_bytes)
-            print(f"Image saved: {out_png} ({len(png_bytes)} bytes)")
+
+            saved = []
+            for kind in ["summary", "cp", "polar", "drag_polar", "dashboard"]:
+                print(f"\n[5/5] visualize_cfd_results(plot_kind='{kind}')")
+                r5 = await session.call_tool(
+                    "visualize_cfd_results",
+                    {"job_id": d3["job_id"], "plot_kind": kind},
+                )
+                img_blocks = [
+                    b for b in r5.content if getattr(b, "type", None) == "image"
+                ]
+                if not img_blocks:
+                    raise RuntimeError(f"No image returned for {kind}: {r5}")
+                png_bytes = base64.b64decode(img_blocks[0].data)
+                out_png = here / f"test_output_{kind}.png"
+                out_png.write_bytes(png_bytes)
+                saved.append(out_png)
+                print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
 
             print("\n" + "=" * 60)
-            print("ALL 5 STEPS PASSED")
+            print("ALL STEPS PASSED")
             print(f"  CL = {d4['cl']:.4f}")
             print(f"  CD = {d4['cd']:.4f}")
             print(f"  CM = {d4['cm']:.4f}")
-            print(f"  Image: {out_png}")
+            print("  Images:")
+            for p in saved:
+                print(f"    - {p}")
             print("=" * 60)
 
 
