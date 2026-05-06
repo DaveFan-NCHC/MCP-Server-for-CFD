@@ -53,14 +53,24 @@ Default lightweight server:
 docker compose up --build cfd-mcp
 ```
 
-SU2-enabled server on host port `8766`:
+Standalone SU2/Gmsh server on host port `8766`:
+
+```bash
+docker compose -f docker-compose.su2.yaml up --build
+```
+
+The standalone SU2 compose file does not require the OpenWebUI external network.
+It builds from `Dockerfile.su2`, installs `SU2_CFD` and `gmsh`, and mounts
+`./jobs` to `/app/jobs`.
+
+The main compose file also includes an optional SU2 profile:
 
 ```bash
 docker compose --profile su2 up --build cfd-mcp-su2
 ```
 
-The compose file joins the external `open-webui_default` network. Create or
-start OpenWebUI first if that network does not exist.
+The main `docker-compose.yaml` joins the external `open-webui_default` network.
+Create or start OpenWebUI first if that network does not exist.
 
 ## Backend Notes
 
