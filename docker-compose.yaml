@@ -6,8 +6,19 @@ services:
     container_name: mcp-server-for-cfd
     ports:
       - "8765:8765"
+    networks:
+      default:
+      open-webui:
+        aliases:
+          - cfd-mcp
+          - mcp-server-for-cfd
     volumes:
       - ./jobs:/app/jobs
     environment:
       PYTHONUNBUFFERED: "1"
     restart: unless-stopped
+
+networks:
+  open-webui:
+    external: true
+    name: open-webui_default
