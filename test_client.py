@@ -41,7 +41,12 @@ async def main() -> None:
             print("\n[1/5] generate_airfoil_geometry(naca_code='0012')")
             r1 = await session.call_tool(
                 "generate_airfoil_geometry",
-                {"naca_code": "0012", "chord_length": 1.0},
+                {
+                    "naca_code": "0012",
+                    "chord_length": 1.0,
+                    "n_points_per_side": 180,
+                    "normalize_geometry": True,
+                },
             )
             d1 = _extract_json(r1)
             print(json.dumps(d1, indent=2))
@@ -51,11 +56,35 @@ async def main() -> None:
             print("\n[2/5] generate_2d_mesh(...)")
             r2 = await session.call_tool(
                 "generate_2d_mesh",
-                {"geometry_file": d1["file_path"], "mesh_density": "medium"},
+                {
+                    "geometry_file": d1["file_path"],
+                    "mesh_density": "medium",
+                    "wake_length": 18.0,
+                    "surface_points": 260,
+                    "boundary_layer_layers": 35,
+                    "growth_rate": 1.18,
+                    "target_y_plus": 1.0,
+                },
             )
             d2 = _extract_json(r2)
             print(json.dumps(d2, indent=2))
             assert d2["status"] == "success", d2
+
+            print("\n[2b/5] run_cfd_solver(solver_backend='su2') should fail clearly")
+            r2b = await session.call_tool(
+                "run_cfd_solver",
+                {
+                    "mesh_file": d2["mesh_file"],
+                    "velocity": 30.0,
+                    "angle_of_attack": 5.0,
+                    "solver_backend": "su2",
+                    "max_iterations": 5,
+                },
+            )
+            d2b = _extract_json(r2b)
+            print(json.dumps(d2b, indent=2))
+            assert d2b["status"] == "error", d2b
+            assert d2b["solver_backend"] == "su2", d2b
 
             # Step 3: Solve
             print("\n[3/5] run_cfd_solver(velocity=30, aoa=5)")
@@ -65,11 +94,18 @@ async def main() -> None:
                     "mesh_file": d2["mesh_file"],
                     "velocity": 30.0,
                     "angle_of_attack": 5.0,
+                    "n_crit": 8.5,
+                    "xtr_upper": 0.95,
+                    "xtr_lower": 1.0,
+                    "model_size": "large",
+                    "include_360_deg_effects": True,
                 },
             )
             d3 = _extract_json(r3)
             print(json.dumps(d3, indent=2))
             assert "job_id" in d3, d3
+            assert d3["status"] == "converged", d3
+            assert d3["n_crit"] == 8.5, d3
 
             # Step 4: Check
             print(f"\n[4/5] check_solver_results(job_id={d3['job_id']})")
@@ -88,7 +124,13 @@ async def main() -> None:
                 print(f"\n[5/5] visualize_cfd_results(plot_kind='{kind}')")
                 r5 = await session.call_tool(
                     "visualize_cfd_results",
-                    {"job_id": d3["job_id"], "plot_kind": kind},
+                    {
+                        "job_id": d3["job_id"],
+                        "plot_kind": kind,
+                        "alpha_min": -8.0,
+                        "alpha_max": 18.0,
+                        "alpha_points": 27,
+                    },
                 )
                 img_blocks = [
                     b for b in r5.content if getattr(b, "type", None) == "image"
