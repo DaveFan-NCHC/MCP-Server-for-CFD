@@ -145,8 +145,26 @@ def generate_2d_mesh(
 ) -> dict:
     """Generate a 2D airfoil mesh.
 
-    mesh_format="placeholder" records mesh intent for NeuralFoil workflows.
-    mesh_format="su2" uses Gmsh to generate a real SU2 mesh for the SU2 backend.
+    Args:
+        geometry_file: Path or filename of a generated airfoil `.dat` geometry file
+            inside the jobs workspace.
+        domain_size: Farfield radius in chord lengths. Used by the Gmsh/SU2 mesh.
+        mesh_density: Mesh resolution preset. `coarse` is fastest; `fine` is largest.
+        mesh_format: `placeholder` writes a workflow placeholder for NeuralFoil;
+            `su2` runs Gmsh and writes a real `.su2` mesh for SU2.
+        wake_length: Downstream/wake domain length scale in chord lengths. The current
+            Gmsh generator uses this to size the farfield radius conservatively.
+        surface_points: Maximum airfoil coordinate points used for the Gmsh spline.
+        boundary_layer_layers: Number of Gmsh boundary-layer layers. Use `0` to disable
+            boundary-layer extrusion for a robust Euler smoke-test mesh.
+        first_cell_height: Explicit first boundary-layer cell height in meters. If set,
+            this overrides `target_y_plus`.
+        growth_rate: Boundary-layer height growth ratio between adjacent layers.
+        target_y_plus: Desired first-cell y+ for Gmsh boundary-layer sizing. Requires
+            `reference_reynolds_number` when `first_cell_height` is not supplied.
+        reference_reynolds_number: Chord Reynolds number used to estimate first-cell
+            height from `target_y_plus`.
+        gmsh_timeout_seconds: Wall-clock timeout for the Gmsh command.
     """
     geom_path = resolve_in_workspace(geometry_file, suffix=".dat")
     if geom_path is None:
@@ -378,24 +396,34 @@ def run_cfd_solver(
     """Run a CFD backend.
 
     Args:
-        mesh_file: Path to mesh file.
+        mesh_file: Path or filename of a mesh in the jobs workspace. Use `.msh`
+            placeholder meshes for NeuralFoil and `.su2` meshes for SU2.
         velocity: Free-stream velocity in m/s.
-        angle_of_attack: AoA in degrees.
-        max_iterations: Solver iteration limit.
-        solver_backend: "neuralfoil" surrogate or "su2" external CFD solver.
-        reynolds_number: Optional direct Reynolds number override.
-        mach: Optional direct Mach number override.
-        kinematic_viscosity: Used only when reynolds_number is not supplied.
-        speed_of_sound: Used only when mach is not supplied.
-        n_crit: NeuralFoil transition amplification factor.
-        xtr_upper: Forced upper-surface transition location, x/c in [0, 1].
-        xtr_lower: Forced lower-surface transition location, x/c in [0, 1].
-        model_size: NeuralFoil model size.
+        angle_of_attack: Angle of attack in degrees.
+        max_iterations: Solver iteration limit. For SU2 this maps to `ITER`.
+        solver_backend: `neuralfoil` runs the fast surrogate; `su2` runs `SU2_CFD`
+            and requires a real `.su2` mesh.
+        reynolds_number: Optional chord Reynolds number override. If omitted, it is
+            computed from velocity, chord length, and `kinematic_viscosity`.
+        mach: Optional Mach number override. If omitted, it is computed from velocity
+            and `speed_of_sound`.
+        kinematic_viscosity: Fluid kinematic viscosity in m^2/s, used only when
+            `reynolds_number` is omitted.
+        speed_of_sound: Speed of sound in m/s, used only when `mach` is omitted.
+        n_crit: NeuralFoil transition amplification factor. Ignored by SU2.
+        xtr_upper: NeuralFoil forced upper-surface transition location, x/c in [0, 1].
+            Ignored by SU2.
+        xtr_lower: NeuralFoil forced lower-surface transition location, x/c in [0, 1].
+            Ignored by SU2.
+        model_size: NeuralFoil model size. Ignored by SU2.
         include_360_deg_effects: Include NeuralFoil 360-degree extrapolation effects.
-        turbulence_model: SU2 solver family for solver_backend="su2".
-        cfl_number: SU2 CFL number.
+            Ignored by SU2.
+        turbulence_model: SU2 solver family: `EULER`, `NAVIER_STOKES`, or `RANS`.
+            Ignored by NeuralFoil.
+        cfl_number: SU2 CFL number. Ignored by NeuralFoil.
         convergence_residual: SU2 minimum residual target, e.g. -6.
-        su2_timeout_seconds: Wall-clock timeout for SU2_CFD.
+            Ignored by NeuralFoil.
+        su2_timeout_seconds: Wall-clock timeout for `SU2_CFD`. Ignored by NeuralFoil.
     """
     mesh_path = resolve_in_workspace(mesh_file, suffix=".msh")
     if mesh_path is None:
@@ -696,7 +724,12 @@ def run_cfd_solver(
 
 @mcp.tool()
 def check_solver_results(job_id: str = "") -> dict:
-    """Check solver status and retrieve aerodynamic coefficients."""
+    """Check solver status and retrieve aerodynamic coefficients.
+
+    Args:
+        job_id: Exact job id returned by `run_cfd_solver`. Leave empty to inspect the
+            most recent job in memory or on disk.
+    """
     resolved_job_id, job = resolve_job(job_id)
     if resolved_job_id is None or job is None:
         return {"status": "failed", "message": "No jobs have been run yet."}
@@ -754,10 +787,14 @@ def visualize_cfd_results(
 
     Args:
         job_id: Exact job_id from run_cfd_solver. Empty/unknown means most recent.
-        plot_kind: summary, cp, polar, drag_polar, dashboard, field, mach, or pressure.
-        alpha_min: Polar sweep minimum angle, used by polar/drag_polar/dashboard.
-        alpha_max: Polar sweep maximum angle, used by polar/drag_polar/dashboard.
-        alpha_points: Number of polar sweep samples.
+        plot_kind: Plot to render. NeuralFoil supports `summary`, `cp`, `polar`,
+            `drag_polar`, and `dashboard`. SU2 supports `summary`, `cp`, `field`,
+            `mach`, `pressure`, and `dashboard`; SU2 polar sweeps are not implemented.
+        alpha_min: Polar sweep minimum angle in degrees. Used only by NeuralFoil
+            `polar`, `drag_polar`, and `dashboard`.
+        alpha_max: Polar sweep maximum angle in degrees. Used only by NeuralFoil
+            `polar`, `drag_polar`, and `dashboard`.
+        alpha_points: Number of NeuralFoil polar sweep samples.
     """
     valid_plot_kinds = {
         "dashboard",
