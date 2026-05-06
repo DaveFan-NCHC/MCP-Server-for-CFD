@@ -1,0 +1,4 @@
+interface:
+  display_name: "CFD MCP Endpoint"
+  short_description: "Operate the CFD MCP server endpoints and tools."
+  default_prompt: "Use this skill when calling the CFD MCP server through OpenWebUI or another MCP client."
