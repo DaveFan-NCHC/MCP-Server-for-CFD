@@ -98,7 +98,16 @@ run_cfd_solver(
     velocity=30.0,
     angle_of_attack=5.0,
 )
+
+visualize_cfd_results(job_id="...", plot_kind="dashboard")
+visualize_cfd_results(job_id="...", plot_kind="cp")
+visualize_cfd_results(job_id="...", plot_kind="mach")
+visualize_cfd_results(job_id="...", plot_kind="pressure")
 ```
+
+SU2 visualizations read the solver's `surface_flow*.vtu` and `flow*.vtu`
+outputs. Supported SU2 plot kinds are `summary`, `cp`, `mach`, `field`,
+`pressure`, and `dashboard`. SU2 polar sweeps are not implemented yet.
 
 The current Gmsh mesh generator creates a basic 2D unstructured external-flow
 mesh. Boundary-layer controls are wired into the `.geo` generator, but RANS mesh

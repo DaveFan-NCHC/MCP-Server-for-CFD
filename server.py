@@ -579,6 +579,8 @@ def run_cfd_solver(
             "su2_config_file": su2_result["config_file"],
             "su2_stdout_log": su2_result["stdout_log"],
             "su2_stderr_log": su2_result["stderr_log"],
+            "su2_volume_file": su2_result.get("volume_file"),
+            "su2_surface_file": su2_result.get("surface_file"),
             "turbulence_model": turbulence_model,
             "cfl_number": cfl_number,
             "convergence_residual": convergence_residual,
@@ -605,6 +607,8 @@ def run_cfd_solver(
             "cfl_number": cfl_number,
             "convergence_residual": convergence_residual,
             "su2_config_file": su2_result["config_file"],
+            "su2_volume_file": su2_result.get("volume_file"),
+            "su2_surface_file": su2_result.get("surface_file"),
         }
 
     settings = NeuralFoilSettings(
@@ -732,7 +736,16 @@ def check_solver_results(job_id: str = "") -> dict:
 @mcp.tool()
 def visualize_cfd_results(
     job_id: str = "",
-    plot_kind: Literal["dashboard", "cp", "polar", "drag_polar", "summary"] = "dashboard",
+    plot_kind: Literal[
+        "dashboard",
+        "cp",
+        "polar",
+        "drag_polar",
+        "summary",
+        "field",
+        "mach",
+        "pressure",
+    ] = "dashboard",
     alpha_min: float = -10.0,
     alpha_max: float = 20.0,
     alpha_points: int = 31,
@@ -741,12 +754,21 @@ def visualize_cfd_results(
 
     Args:
         job_id: Exact job_id from run_cfd_solver. Empty/unknown means most recent.
-        plot_kind: summary, cp, polar, drag_polar, or dashboard.
+        plot_kind: summary, cp, polar, drag_polar, dashboard, field, mach, or pressure.
         alpha_min: Polar sweep minimum angle, used by polar/drag_polar/dashboard.
         alpha_max: Polar sweep maximum angle, used by polar/drag_polar/dashboard.
         alpha_points: Number of polar sweep samples.
     """
-    valid_plot_kinds = {"dashboard", "cp", "polar", "drag_polar", "summary"}
+    valid_plot_kinds = {
+        "dashboard",
+        "cp",
+        "polar",
+        "drag_polar",
+        "summary",
+        "field",
+        "mach",
+        "pressure",
+    }
     if plot_kind not in valid_plot_kinds:
         allowed = ", ".join(sorted(valid_plot_kinds))
         return [f"Error: plot_kind must be one of: {allowed}."]
@@ -775,10 +797,16 @@ def visualize_cfd_results(
     if resolved_job_id is None or job is None:
         return ["Error: No jobs have been run yet."]
 
-    if job.get("solver_backend") == "su2" and plot_kind != "summary":
+    if job.get("solver_backend") == "su2" and plot_kind in {"polar", "drag_polar"}:
         return [
-            "Error: SU2 visualization currently supports only plot_kind='summary'. "
-            "Cp and field plots require parsing SU2 surface/volume output, which is not wired yet."
+            "Error: SU2 visualization does not run polar sweeps yet. "
+            "Use plot_kind='cp', 'field', 'mach', 'pressure', 'dashboard', or 'summary'."
+        ]
+
+    if job.get("solver_backend") != "su2" and plot_kind in {"field", "mach", "pressure"}:
+        return [
+            "Error: field, mach, and pressure plots require SU2 volume output. "
+            "Use plot_kind='cp', 'polar', 'drag_polar', 'dashboard', or 'summary' for NeuralFoil jobs."
         ]
 
     try:

@@ -210,6 +210,15 @@ def parse_force_breakdown(work_dir: Path) -> dict[str, float] | None:
     return values
 
 
+def latest_output_file(work_dir: Path, basename: str) -> Path | None:
+    candidates = sorted(
+        work_dir.glob(f"{basename}*.vtu"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
 def run_su2_case(
     *,
     mesh_path: Path,
@@ -285,6 +294,9 @@ def run_su2_case(
             "config_file": str(cfg_path),
         }
 
+    volume_file = latest_output_file(work_dir, "flow")
+    surface_file = latest_output_file(work_dir, "surface_flow")
+
     return {
         "status": "converged",
         "solver_backend": "su2",
@@ -297,4 +309,6 @@ def run_su2_case(
         "mesh_file": str(local_mesh),
         "stdout_log": str(work_dir / "su2_stdout.log"),
         "stderr_log": str(work_dir / "su2_stderr.log"),
+        "volume_file": str(volume_file) if volume_file is not None else None,
+        "surface_file": str(surface_file) if surface_file is not None else None,
     }
