@@ -1,0 +1,13 @@
+services:
+  cfd-mcp:
+    build:
+      context: .
+    image: mcp-server-for-cfd:local
+    container_name: mcp-server-for-cfd
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./jobs:/app/jobs
+    environment:
+      PYTHONUNBUFFERED: "1"
+    restart: unless-stopped
