@@ -3,7 +3,7 @@ CFD MCP Server - NeuralFoil-backed PoC.
 
 Tools:
   1. generate_airfoil_geometry
-  2. generate_2d_mesh         (mocked; NeuralFoil does not consume mesh files)
+  2. generate_2d_mesh         (placeholder or Gmsh-generated SU2 mesh)
   3. run_cfd_solver
   4. check_solver_results
   5. visualize_cfd_results
@@ -12,6 +12,7 @@ Tools:
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from typing import Literal
 
 import aerosandbox as asb
@@ -27,11 +28,13 @@ from cfd_server.config import (
     DEFAULT_XTR_UPPER,
     MAX_SURROGATE_MACH,
     MESH_CELL_COUNTS,
+    MESH_FORMATS,
     MODEL_SIZES,
     SPEED_OF_SOUND,
     SOLVER_BACKENDS,
     WORKSPACE,
 )
+from cfd_server.gmsh_mesh import GmshMeshSettings, generate_su2_mesh
 from cfd_server.neuralfoil import (
     NeuralFoilSettings,
     extract_cp_distribution,
@@ -130,18 +133,20 @@ def generate_2d_mesh(
     geometry_file: str,
     domain_size: float = 15.0,
     mesh_density: Literal["coarse", "medium", "fine"] = "medium",
+    mesh_format: Literal["placeholder", "su2"] = "placeholder",
     wake_length: float = 20.0,
     surface_points: int = 240,
     boundary_layer_layers: int = 30,
     first_cell_height: float | None = None,
     growth_rate: float = 1.2,
     target_y_plus: float | None = None,
+    reference_reynolds_number: float | None = None,
+    gmsh_timeout_seconds: int = 120,
 ) -> dict:
-    """Generate a 2D airfoil mesh placeholder.
+    """Generate a 2D airfoil mesh.
 
-    NeuralFoil does not consume mesh files. This tool records mesh intent and
-    keeps the geometry -> mesh -> solver MCP workflow stable for future CFD
-    backends.
+    mesh_format="placeholder" records mesh intent for NeuralFoil workflows.
+    mesh_format="su2" uses Gmsh to generate a real SU2 mesh for the SU2 backend.
     """
     geom_path = resolve_in_workspace(geometry_file, suffix=".dat")
     if geom_path is None:
@@ -167,7 +172,7 @@ def generate_2d_mesh(
     boundary_layer_layers, validation_error = int_in_range(
         boundary_layer_layers,
         "boundary_layer_layers",
-        min_value=1,
+        min_value=0,
         max_value=500,
     )
     if validation_error:
@@ -196,8 +201,26 @@ def generate_2d_mesh(
     if validation_error:
         return error(validation_error)
 
+    reference_reynolds_number, validation_error = optional_positive_float(
+        reference_reynolds_number,
+        "reference_reynolds_number",
+    )
+    if validation_error:
+        return error(validation_error)
+
     if mesh_density not in MESH_CELL_COUNTS:
         return error(f"mesh_density must be one of: {', '.join(MESH_CELL_COUNTS)}.")
+
+    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
+    if validation_error:
+        return error(validation_error)
+
+    gmsh_timeout_seconds, validation_error = positive_int(
+        gmsh_timeout_seconds,
+        "gmsh_timeout_seconds",
+    )
+    if validation_error:
+        return error(validation_error)
 
     geom_meta = geometry_metadata(geom_path)
     naca_code, validation_error = normalize_naca_code(geom_meta.get("naca_code", ""))
@@ -210,6 +233,75 @@ def generate_2d_mesh(
     )
     if validation_error:
         return error(f"Invalid geometry metadata: {validation_error}")
+
+    if mesh_format == "su2":
+        if (
+            boundary_layer_layers > 0
+            and target_y_plus is not None
+            and first_cell_height is None
+            and reference_reynolds_number is None
+        ):
+            return error(
+                "target_y_plus requires reference_reynolds_number when "
+                "first_cell_height is not provided for a Gmsh boundary-layer mesh."
+            )
+
+        settings = GmshMeshSettings(
+            domain_size=domain_size,
+            mesh_density=mesh_density,
+            wake_length=wake_length,
+            surface_points=surface_points,
+            boundary_layer_layers=boundary_layer_layers,
+            first_cell_height=first_cell_height,
+            growth_rate=growth_rate,
+            target_y_plus=target_y_plus,
+            reference_reynolds_number=reference_reynolds_number,
+            timeout_seconds=gmsh_timeout_seconds,
+        )
+        mesh_result = generate_su2_mesh(
+            geometry_file=geom_path,
+            output_dir=geom_path.parent,
+            naca_code=naca_code,
+            chord_length=chord_length,
+            settings=settings,
+        )
+        if mesh_result.get("status") != "success":
+            return mesh_result
+
+        result = {
+            "status": "success",
+            "mesh_file": mesh_result["mesh_file"],
+            "geometry_file": str(geom_path),
+            "naca_code": naca_code,
+            "chord_length": chord_length,
+            "domain_size": domain_size,
+            "wake_length": wake_length,
+            "mesh_density": mesh_density,
+            "mesh_format": "su2",
+            "mesh_generator": "gmsh",
+            "surface_points": surface_points,
+            "boundary_layer_layers": boundary_layer_layers,
+            "first_cell_height": first_cell_height,
+            "resolved_first_cell_height": mesh_result["resolved_first_cell_height"],
+            "first_cell_height_source": mesh_result["first_cell_height_source"],
+            "growth_rate": growth_rate,
+            "target_y_plus": target_y_plus,
+            "reference_reynolds_number": reference_reynolds_number,
+            "total_cells": mesh_result["total_cells"],
+            "solver_effective": True,
+            "quality_report": (
+                "Gmsh generated a real SU2 mesh with markers "
+                f"{mesh_result['mesh_stats'].get('marker_tags', [])}."
+            ),
+            "mesh_stats": mesh_result["mesh_stats"],
+            "geo_file": mesh_result["geo_file"],
+            "gmsh_stdout_log": mesh_result["stdout_log"],
+            "gmsh_stderr_log": mesh_result["stderr_log"],
+            "gmsh_command": mesh_result["gmsh_command"],
+            "note": "This mesh is intended for solver_backend='su2'.",
+        }
+        write_json(mesh_metadata_path(Path(mesh_result["mesh_file"])), result)
+        return result
 
     cell_count = MESH_CELL_COUNTS[mesh_density]
     mesh_path = geom_path.parent / f"mesh_{mesh_density}.msh"
@@ -238,11 +330,14 @@ def generate_2d_mesh(
         "domain_size": domain_size,
         "wake_length": wake_length,
         "mesh_density": mesh_density,
+        "mesh_format": "placeholder",
+        "mesh_generator": "placeholder",
         "surface_points": surface_points,
         "boundary_layer_layers": boundary_layer_layers,
         "first_cell_height": first_cell_height,
         "growth_rate": growth_rate,
         "target_y_plus": target_y_plus,
+        "reference_reynolds_number": reference_reynolds_number,
         "total_cells": cell_count,
         "quality_report": f"max skewness 0.42 (mock), density={mesh_density}",
         "solver_effective": False,

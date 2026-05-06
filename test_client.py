@@ -86,6 +86,31 @@ async def main() -> None:
             assert d2b["status"] == "error", d2b
             assert d2b["solver_backend"] == "su2", d2b
 
+            print("\n[2c/5] generate_2d_mesh(mesh_format='su2')")
+            r2c = await session.call_tool(
+                "generate_2d_mesh",
+                {
+                    "geometry_file": d1["file_path"],
+                    "mesh_density": "coarse",
+                    "mesh_format": "su2",
+                    "domain_size": 8.0,
+                    "wake_length": 10.0,
+                    "surface_points": 80,
+                    "boundary_layer_layers": 0,
+                    "gmsh_timeout_seconds": 60,
+                },
+            )
+            d2c = _extract_json(r2c)
+            print(json.dumps(d2c, indent=2))
+            if d2c["status"] == "success":
+                assert d2c["mesh_format"] == "su2", d2c
+                assert d2c["solver_effective"], d2c
+                assert {"airfoil", "farfield"}.issubset(
+                    set(d2c["mesh_stats"]["marker_tags"])
+                ), d2c
+            else:
+                assert "gmsh was not found" in d2c["message"], d2c
+
             # Step 3: Solve
             print("\n[3/5] run_cfd_solver(velocity=30, aoa=5)")
             r3 = await session.call_tool(

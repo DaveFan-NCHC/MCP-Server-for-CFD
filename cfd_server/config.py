@@ -21,3 +21,5 @@ DEFAULT_INCLUDE_360_DEG_EFFECTS = True
 MODEL_SIZES = {"xxsmall", "xsmall", "small", "medium", "large", "xlarge"}
 SOLVER_BACKENDS = {"neuralfoil", "su2"}
 SU2_SOLVER_EXECUTABLE = "SU2_CFD"
+GMSH_EXECUTABLE = "gmsh"
+MESH_FORMATS = {"placeholder", "su2"}

@@ -83,10 +83,9 @@ def int_in_range(
     min_value: int,
     max_value: int | None = None,
 ) -> tuple[int | None, str | None]:
-    parsed, validation_error = positive_int(value, name)
-    if validation_error:
-        return None, validation_error
-    if parsed is None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
         return None, f"{name} must be an integer."
     if parsed < min_value:
         return None, f"{name} must be >= {min_value}."
