@@ -98,7 +98,7 @@ def mesh_metadata(mesh_path: Path) -> dict[str, Any] | None:
             return None
 
     dat_files = sorted(mesh_path.parent.glob("naca*.dat"))
-    if not dat_files:
+    if len(dat_files) != 1:
         return None
     geom_meta = geometry_metadata(dat_files[0])
     return {
@@ -146,28 +146,12 @@ def load_job(job_id: str) -> dict[str, Any] | None:
     return job
 
 
-def latest_job_id() -> str | None:
-    if JOBS:
-        return next(reversed(JOBS))
-
-    result_files = sorted(
-        WORKSPACE.glob("job_*/result.json"),
-        key=lambda f: f.stat().st_mtime,
-        reverse=True,
-    )
-    if not result_files:
-        return None
-    return result_files[0].parent.name.removeprefix("job_")
-
-
 def resolve_job(job_id: str) -> tuple[str | None, dict[str, Any] | None]:
     requested = str(job_id).strip()
-    if requested:
-        job = load_job(requested)
-        if job is not None:
-            return requested, job
-
-    latest_id = latest_job_id()
-    if latest_id is None:
+    if not requested:
         return None, None
-    return latest_id, load_job(latest_id)
+
+    job = load_job(requested)
+    if job is None:
+        return None, None
+    return requested, job

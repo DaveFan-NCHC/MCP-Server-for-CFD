@@ -155,15 +155,6 @@ def read_vtu(path: Path) -> VtuData:
     )
 
 
-def latest_su2_output(work_dir: Path, basename: str) -> Path | None:
-    candidates = sorted(
-        work_dir.glob(f"{basename}*.vtu"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
-
-
 def _resolve_workspace_path(path_value: Any) -> Path:
     path = Path(str(path_value or ""))
     if path.is_file() or path.is_dir():
@@ -174,14 +165,6 @@ def _resolve_workspace_path(path_value: Any) -> Path:
         candidate = WORKSPACE / job_relative
         if candidate.exists():
             return candidate
-    if path.name:
-        matches = sorted(
-            WORKSPACE.rglob(path.name),
-            key=lambda candidate: candidate.stat().st_mtime,
-            reverse=True,
-        )
-        if matches:
-            return matches[0]
     return path
 
 
@@ -189,7 +172,7 @@ def surface_cp_data(job: dict[str, Any]) -> dict[str, np.ndarray]:
     work_dir = _resolve_workspace_path(job["work_dir"])
     surface_path = _resolve_workspace_path(job.get("su2_surface_file"))
     if not surface_path.is_file():
-        surface_path = latest_su2_output(work_dir, "surface_flow") or Path()
+        surface_path = work_dir / "surface_flow.vtu"
     if not surface_path.is_file():
         raise FileNotFoundError(f"SU2 surface output not found in {work_dir}")
 
@@ -247,7 +230,7 @@ def volume_field_data(job: dict[str, Any], field_name: str) -> dict[str, Any]:
     work_dir = _resolve_workspace_path(job["work_dir"])
     volume_path = _resolve_workspace_path(job.get("su2_volume_file"))
     if not volume_path.is_file():
-        volume_path = latest_su2_output(work_dir, "flow") or Path()
+        volume_path = work_dir / "flow.vtu"
     if not volume_path.is_file():
         raise FileNotFoundError(f"SU2 volume output not found in {work_dir}")
 

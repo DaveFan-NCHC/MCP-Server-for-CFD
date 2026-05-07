@@ -142,18 +142,11 @@ def _float_from_row(row: dict[str, str], candidates: tuple[str, ...]) -> float |
     return None
 
 
-def _latest_history_file(work_dir: Path) -> Path | None:
-    candidates = sorted(
-        list(work_dir.glob("history*.csv")) + list(work_dir.glob("history*.dat")),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
-
-
 def parse_history_coefficients(work_dir: Path) -> dict[str, float] | None:
-    history_path = _latest_history_file(work_dir)
-    if history_path is None:
+    history_path = work_dir / "history.csv"
+    if not history_path.is_file():
+        history_path = work_dir / "history.dat"
+    if not history_path.is_file():
         return None
 
     with open(history_path, newline="", encoding="utf-8", errors="ignore") as f:
@@ -185,15 +178,11 @@ def parse_history_coefficients(work_dir: Path) -> dict[str, float] | None:
 
 
 def parse_force_breakdown(work_dir: Path) -> dict[str, float] | None:
-    candidates = sorted(
-        work_dir.glob("forces_breakdown*.dat"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    if not candidates:
+    force_path = work_dir / "forces_breakdown.dat"
+    if not force_path.is_file():
         return None
 
-    text = candidates[0].read_text(encoding="utf-8", errors="ignore")
+    text = force_path.read_text(encoding="utf-8", errors="ignore")
     patterns = {
         "cl": r"(?:Total\s+)?CL\s*[:=]\s*([-+0-9.eE]+)",
         "cd": r"(?:Total\s+)?CD\s*[:=]\s*([-+0-9.eE]+)",
@@ -208,15 +197,6 @@ def parse_force_breakdown(work_dir: Path) -> dict[str, float] | None:
         return None
     values.setdefault("cm", 0.0)
     return values
-
-
-def latest_output_file(work_dir: Path, basename: str) -> Path | None:
-    candidates = sorted(
-        work_dir.glob(f"{basename}*.vtu"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
 
 
 def run_su2_case(
@@ -294,8 +274,8 @@ def run_su2_case(
             "config_file": str(cfg_path),
         }
 
-    volume_file = latest_output_file(work_dir, "flow")
-    surface_file = latest_output_file(work_dir, "surface_flow")
+    volume_file = work_dir / "flow.vtu"
+    surface_file = work_dir / "surface_flow.vtu"
 
     return {
         "status": "converged",
@@ -309,6 +289,6 @@ def run_su2_case(
         "mesh_file": str(local_mesh),
         "stdout_log": str(work_dir / "su2_stdout.log"),
         "stderr_log": str(work_dir / "su2_stderr.log"),
-        "volume_file": str(volume_file) if volume_file is not None else None,
-        "surface_file": str(surface_file) if surface_file is not None else None,
+        "volume_file": str(volume_file) if volume_file.is_file() else None,
+        "surface_file": str(surface_file) if surface_file.is_file() else None,
     }

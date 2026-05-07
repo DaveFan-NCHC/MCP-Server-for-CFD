@@ -563,7 +563,10 @@ def run_cfd_solver(
 
     mesh_meta = mesh_metadata(mesh_path)
     if mesh_meta is None:
-        return error("Mesh metadata not found and no sibling NACA .dat is available.")
+        return error(
+            "Mesh metadata not found. A mesh must have a sibling metadata JSON file "
+            "or exactly one sibling NACA .dat geometry file."
+        )
 
     naca_code, validation_error = normalize_naca_code(mesh_meta.get("naca_code", ""))
     if validation_error:
@@ -913,12 +916,21 @@ def check_solver_results(job_id: str = "") -> dict:
     """Check solver status and retrieve aerodynamic coefficients.
 
     Args:
-        job_id: Exact job id returned by `run_cfd_solver`. Leave empty to inspect the
-            most recent job in memory or on disk.
+        job_id: Exact job id returned by `run_cfd_solver` or `run_airfoil_workflow`.
+            This is required; the server does not choose a job automatically.
     """
+    if not str(job_id).strip():
+        return {
+            "status": "failed",
+            "message": "job_id is required. Pass the exact job_id returned by run_cfd_solver or run_airfoil_workflow.",
+        }
+
     resolved_job_id, job = resolve_job(job_id)
     if resolved_job_id is None or job is None:
-        return {"status": "failed", "message": "No jobs have been run yet."}
+        return {
+            "status": "failed",
+            "message": f"Job not found: {job_id}",
+        }
 
     return {
         "job_id": resolved_job_id,
@@ -972,7 +984,8 @@ def visualize_cfd_results(
     """Render visualization for a CFD job.
 
     Args:
-        job_id: Exact job_id from run_cfd_solver. Empty/unknown means most recent.
+        job_id: Exact job_id from `run_cfd_solver` or `run_airfoil_workflow`.
+            This is required; the server does not choose a job automatically.
         plot_kind: Plot to render. NeuralFoil supports `summary`, `cp`, `polar`,
             `drag_polar`, and `dashboard`. SU2 supports `summary`, `cp`, `field`,
             `mach`, `pressure`, and `dashboard`; SU2 polar sweeps are not implemented.
@@ -1016,9 +1029,15 @@ def visualize_cfd_results(
     if validation_error:
         return [f"Error: {validation_error}"]
 
+    if not str(job_id).strip():
+        return [
+            "Error: job_id is required. Pass the exact job_id returned by "
+            "run_cfd_solver or run_airfoil_workflow."
+        ]
+
     resolved_job_id, job = resolve_job(job_id)
     if resolved_job_id is None or job is None:
-        return ["Error: No jobs have been run yet."]
+        return [f"Error: job not found: {job_id}."]
 
     if job.get("solver_backend") == "su2" and plot_kind in {"polar", "drag_polar"}:
         return [
