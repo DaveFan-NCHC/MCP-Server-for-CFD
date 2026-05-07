@@ -16,6 +16,7 @@ class SU2Settings:
     turbulence_model: str = "RANS"
     cfl_number: float = 5.0
     convergence_residual: float = -6.0
+    low_mach_prec: bool = False
     timeout_seconds: int = 900
 
 
@@ -100,6 +101,7 @@ def build_su2_config(
         "NUM_METHOD_GRAD= WEIGHTED_LEAST_SQUARES",
         "CFL_NUMBER= " + f"{settings.cfl_number:.10g}",
         "CFL_ADAPT= NO",
+        f"LOW_MACH_PREC= {'YES' if settings.low_mach_prec else 'NO'}",
         "LINEAR_SOLVER= FGMRES",
         "LINEAR_SOLVER_PREC= LU_SGS",
         "LINEAR_SOLVER_ERROR= 1E-6",

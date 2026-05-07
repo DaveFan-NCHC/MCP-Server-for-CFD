@@ -116,6 +116,7 @@ run_cfd_solver(
     mesh_file="jobs/naca0012/mesh_coarse.su2",
     solver_backend="su2",
     turbulence_model="EULER",
+    low_mach_prec=True,
     velocity=30.0,
     angle_of_attack=5.0,
 )

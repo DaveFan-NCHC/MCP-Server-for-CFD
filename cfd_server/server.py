@@ -408,6 +408,7 @@ def run_cfd_solver(
     include_360_deg_effects: bool = DEFAULT_INCLUDE_360_DEG_EFFECTS,
     turbulence_model: Literal["EULER", "NAVIER_STOKES", "RANS"] = "RANS",
     cfl_number: float = 5.0,
+    low_mach_prec: bool = False,
     convergence_residual: float = -6.0,
     su2_timeout_seconds: int = 900,
 ) -> dict:
@@ -440,6 +441,8 @@ def run_cfd_solver(
         turbulence_model: SU2 solver family: `EULER`, `NAVIER_STOKES`, or `RANS`.
             Ignored by NeuralFoil.
         cfl_number: SU2 CFL number. Ignored by NeuralFoil.
+        low_mach_prec: Enable SU2 low-Mach preconditioning (`LOW_MACH_PREC=YES`).
+            Ignored by NeuralFoil.
         convergence_residual: SU2 minimum residual target, e.g. -6.
             Ignored by NeuralFoil.
         su2_timeout_seconds: Wall-clock timeout for `SU2_CFD`. Ignored by NeuralFoil.
@@ -600,6 +603,7 @@ def run_cfd_solver(
             turbulence_model=turbulence_model,
             cfl_number=cfl_number,
             convergence_residual=convergence_residual,
+            low_mach_prec=bool(low_mach_prec),
             timeout_seconds=su2_timeout_seconds,
         )
         su2_result = run_su2_case(
@@ -646,6 +650,7 @@ def run_cfd_solver(
             "su2_surface_file": su2_result.get("surface_file"),
             "turbulence_model": turbulence_model,
             "cfl_number": cfl_number,
+            "low_mach_prec": bool(low_mach_prec),
             "convergence_residual": convergence_residual,
             "max_iterations": max_iterations,
             "note": "SU2_CFD was used with a real SU2 mesh file.",
@@ -668,6 +673,7 @@ def run_cfd_solver(
             "mach_source": mach_source,
             "turbulence_model": turbulence_model,
             "cfl_number": cfl_number,
+            "low_mach_prec": bool(low_mach_prec),
             "convergence_residual": convergence_residual,
             "su2_config_file": su2_result["config_file"],
             "su2_volume_file": su2_result.get("volume_file"),
@@ -782,6 +788,7 @@ def run_airfoil_workflow(
     max_iterations: int = 1000,
     turbulence_model: Literal["EULER", "NAVIER_STOKES", "RANS"] = "RANS",
     cfl_number: float = 5.0,
+    low_mach_prec: bool = False,
     convergence_residual: float = -6.0,
     su2_timeout_seconds: int = 900,
 ) -> dict:
@@ -818,6 +825,7 @@ def run_airfoil_workflow(
         max_iterations: Solver iteration limit.
         turbulence_model: SU2 solver family.
         cfl_number: SU2 CFL number.
+        low_mach_prec: Enable SU2 low-Mach preconditioning (`LOW_MACH_PREC=YES`).
         convergence_residual: SU2 convergence residual target.
         su2_timeout_seconds: Timeout for `SU2_CFD`.
     """
@@ -881,6 +889,7 @@ def run_airfoil_workflow(
         mach=mach,
         turbulence_model=turbulence_model,
         cfl_number=cfl_number,
+        low_mach_prec=low_mach_prec,
         convergence_residual=convergence_residual,
         su2_timeout_seconds=su2_timeout_seconds,
     )
