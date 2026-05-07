@@ -29,7 +29,12 @@ In OpenWebUI, create two MCP connections if both services are available:
 
 ## Tool Workflow
 
-Always call tools in this order unless the user already provides an existing file or job id:
+Prefer `run_airfoil_workflow` for OpenWebUI agents. It performs geometry, mesh,
+and solver steps in one server-side call, so the agent does not need to pass
+intermediate file paths.
+
+Use the separate tools only when the user explicitly wants step-by-step control
+or already provides an existing file or job id:
 
 1. `generate_airfoil_geometry`
 2. `generate_2d_mesh`
@@ -37,11 +42,31 @@ Always call tools in this order unless the user already provides an existing fil
 4. `check_solver_results`
 5. `visualize_cfd_results`
 
-Use returned paths and ids verbatim. Do not invent paths. If a tool returns `status: "error"`, stop the workflow, report the message, and mention any returned log paths.
+Use returned paths and ids verbatim. Do not invent paths. If a tool returns
+`status: "error"`, stop the workflow, report the message, and mention any
+returned log paths.
+
+If the agent loses a path during a step-by-step workflow, do not guess a
+filename. Retry the previous step and use the exact returned `file_path` or
+`mesh_file`, or switch to `run_airfoil_workflow`.
 
 ## Fast NeuralFoil Workflow
 
 Use this for quick aerodynamic estimates and polar sweeps.
+
+Preferred one-shot call:
+
+```python
+run_airfoil_workflow(
+    naca_code="0012",
+    solver_backend="neuralfoil",
+    velocity=30.0,
+    angle_of_attack=5.0,
+    mesh_format="placeholder",
+)
+```
+
+Step-by-step equivalent:
 
 ```python
 generate_airfoil_geometry(
@@ -78,6 +103,24 @@ For NeuralFoil `polar`, `drag_polar`, and `dashboard`, set `alpha_min`, `alpha_m
 ## Gmsh + SU2 Workflow
 
 Use this for real mesh generation, `SU2_CFD` solving, and SU2 contour plots. This requires the SU2/Gmsh endpoint, not the lightweight NeuralFoil endpoint.
+
+Preferred one-shot call:
+
+```python
+run_airfoil_workflow(
+    naca_code="0012",
+    solver_backend="su2",
+    mesh_format="su2",
+    mesh_density="coarse",
+    boundary_layer_layers=0,
+    turbulence_model="EULER",
+    velocity=30.0,
+    angle_of_attack=5.0,
+    max_iterations=100,
+)
+```
+
+Step-by-step equivalent:
 
 ```python
 generate_airfoil_geometry(
@@ -154,6 +197,8 @@ For SU2 final figures, prefer `dashboard` first, then offer `cp`, `mach`, and `p
 
 - Do not pass a placeholder `.msh` mesh to `solver_backend="su2"`.
 - Do not request `mesh_format="su2"` from the lightweight NeuralFoil container unless Gmsh is installed there.
+- Prefer `run_airfoil_workflow` when operating through an autonomous agent; it
+  prevents stale or nonexistent intermediate path errors.
 - Treat low-iteration SU2 smoke-test results as integration checks, not trustworthy CFD.
 - For credible SU2 results, increase `max_iterations`, review convergence, and use mesh-quality judgment before presenting values as final engineering data.
 - If OpenWebUI is in Docker, use service DNS names (`cfd-mcp` or `cfd-mcp-su2`), not `localhost`.

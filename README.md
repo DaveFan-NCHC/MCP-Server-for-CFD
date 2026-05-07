@@ -77,6 +77,19 @@ Create or start OpenWebUI first if that network does not exist.
 `solver_backend="neuralfoil"` is the default and does not consume mesh files.
 Use `generate_2d_mesh(mesh_format="placeholder")` for this fast workflow.
 
+For autonomous agents such as OpenWebUI agents, prefer the one-shot workflow tool
+when possible. It runs geometry, mesh generation, and solver execution in one
+server-side call, avoiding missing or stale intermediate file paths:
+
+```python
+run_airfoil_workflow(
+    naca_code="0012",
+    solver_backend="neuralfoil",
+    velocity=30.0,
+    angle_of_attack=5.0,
+)
+```
+
 `solver_backend="su2"` requires:
 
 - an environment with `SU2_CFD` on `PATH`;
@@ -89,6 +102,17 @@ markers and can be passed to `run_cfd_solver(..., solver_backend="su2")`.
 Example tool parameters:
 
 ```python
+run_airfoil_workflow(
+    naca_code="0012",
+    solver_backend="su2",
+    mesh_format="su2",
+    mesh_density="coarse",
+    boundary_layer_layers=0,
+    turbulence_model="EULER",
+    velocity=30.0,
+    angle_of_attack=5.0,
+)
+
 generate_2d_mesh(
     geometry_file="jobs/naca0012/geometry.dat",
     mesh_format="su2",

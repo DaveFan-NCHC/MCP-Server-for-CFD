@@ -7,6 +7,7 @@ Tools:
   3. run_cfd_solver
   4. check_solver_results
   5. visualize_cfd_results
+  6. run_airfoil_workflow     (one-shot geometry -> mesh -> solver workflow)
 """
 
 from __future__ import annotations
@@ -147,7 +148,8 @@ def generate_2d_mesh(
 
     Args:
         geometry_file: Path or filename of a generated airfoil `.dat` geometry file
-            inside the jobs workspace.
+            inside the jobs workspace. Use the exact `file_path` returned by
+            `generate_airfoil_geometry`.
         domain_size: Farfield radius in chord lengths. Used by the Gmsh/SU2 mesh.
         mesh_density: Mesh resolution preset. `coarse` is fastest; `fine` is largest.
         mesh_format: `placeholder` writes a workflow placeholder for NeuralFoil;
@@ -168,7 +170,14 @@ def generate_2d_mesh(
     """
     geom_path = resolve_in_workspace(geometry_file, suffix=".dat")
     if geom_path is None:
-        return error(f"Geometry not found in workspace: {geometry_file}")
+        return error(
+            f"Geometry not found in workspace: {geometry_file}",
+            hint=(
+                "Call generate_airfoil_geometry first, then pass its file_path. "
+                "Do not guess filenames. For OpenWebUI agents, prefer "
+                "run_airfoil_workflow to avoid file handoff mistakes."
+            ),
+        )
 
     domain_size, validation_error = positive_float(domain_size, "domain_size")
     if validation_error:
@@ -397,7 +406,8 @@ def run_cfd_solver(
 
     Args:
         mesh_file: Path or filename of a mesh in the jobs workspace. Use `.msh`
-            placeholder meshes for NeuralFoil and `.su2` meshes for SU2.
+            placeholder meshes for NeuralFoil and `.su2` meshes for SU2. Use the
+            exact `mesh_file` returned by `generate_2d_mesh`.
         velocity: Free-stream velocity in m/s.
         angle_of_attack: Angle of attack in degrees.
         max_iterations: Solver iteration limit. For SU2 this maps to `ITER`.
@@ -425,12 +435,6 @@ def run_cfd_solver(
             Ignored by NeuralFoil.
         su2_timeout_seconds: Wall-clock timeout for `SU2_CFD`. Ignored by NeuralFoil.
     """
-    mesh_path = resolve_in_workspace(mesh_file, suffix=".msh")
-    if mesh_path is None:
-        mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
-    if mesh_path is None:
-        return error(f"Mesh not found in workspace: {mesh_file}")
-
     solver_backend, validation_error = member(
         solver_backend,
         "solver_backend",
@@ -438,6 +442,25 @@ def run_cfd_solver(
     )
     if validation_error:
         return error(validation_error)
+
+    if solver_backend == "su2":
+        mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+    else:
+        mesh_path = resolve_in_workspace(mesh_file, suffix=".msh")
+        if mesh_path is None:
+            mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+    if mesh_path is None:
+        expected = ".su2" if solver_backend == "su2" else ".msh or .su2"
+        return error(
+            f"Mesh not found in workspace: {mesh_file}",
+            expected_mesh_suffix=expected,
+            solver_backend=solver_backend,
+            hint=(
+                "Call generate_2d_mesh first, then pass its mesh_file. "
+                "Do not guess filenames. For OpenWebUI agents, prefer "
+                "run_airfoil_workflow to avoid file handoff mistakes."
+            ),
+        )
 
     velocity, validation_error = positive_float(velocity, "velocity")
     if validation_error:
@@ -719,6 +742,159 @@ def run_cfd_solver(
         "xtr_lower": xtr_lower,
         "model_size": model_size,
         "include_360_deg_effects": bool(include_360_deg_effects),
+    }
+
+
+@mcp.tool()
+def run_airfoil_workflow(
+    naca_code: str,
+    velocity: float,
+    angle_of_attack: float,
+    chord_length: float = 1.0,
+    n_points_per_side: int = 180,
+    normalize_geometry: bool = True,
+    mesh_density: Literal["coarse", "medium", "fine"] = "medium",
+    mesh_format: Literal["placeholder", "su2"] = "placeholder",
+    domain_size: float = 15.0,
+    wake_length: float = 20.0,
+    surface_points: int = 240,
+    boundary_layer_layers: int = 0,
+    first_cell_height: float | None = None,
+    growth_rate: float = 1.2,
+    target_y_plus: float | None = None,
+    reference_reynolds_number: float | None = None,
+    gmsh_timeout_seconds: int = 120,
+    solver_backend: Literal["neuralfoil", "su2"] = "neuralfoil",
+    reynolds_number: float | None = None,
+    mach: float | None = None,
+    max_iterations: int = 1000,
+    turbulence_model: Literal["EULER", "NAVIER_STOKES", "RANS"] = "RANS",
+    cfl_number: float = 5.0,
+    convergence_residual: float = -6.0,
+    su2_timeout_seconds: int = 900,
+) -> dict:
+    """Run geometry, mesh generation, and solver as one atomic MCP workflow.
+
+    Use this from OpenWebUI agents when possible. It avoids the common failure
+    mode where an agent invents or reuses a stale `geometry_file` or `mesh_file`
+    between separate tool calls.
+
+    Args:
+        naca_code: 4-digit NACA code, e.g. `0012` or `2412`.
+        velocity: Free-stream velocity in m/s.
+        angle_of_attack: Angle of attack in degrees.
+        chord_length: Chord length in meters.
+        n_points_per_side: Repaneled airfoil point count per surface.
+        normalize_geometry: Normalize the generated airfoil before scaling.
+        mesh_density: Mesh resolution preset.
+        mesh_format: `placeholder` for NeuralFoil or `su2` for Gmsh/SU2. If
+            `solver_backend="su2"`, this workflow automatically uses `su2`.
+        domain_size: Farfield radius in chord lengths for Gmsh/SU2 meshes.
+        wake_length: Wake/domain length scale in chord lengths for Gmsh/SU2 meshes.
+        surface_points: Maximum airfoil coordinate points used by Gmsh.
+        boundary_layer_layers: Number of Gmsh boundary-layer layers. Use `0` for
+            robust Euler smoke tests.
+        first_cell_height: Explicit first boundary-layer cell height in meters.
+        growth_rate: Boundary-layer growth ratio.
+        target_y_plus: Desired first-cell y+ when estimating first-cell height.
+        reference_reynolds_number: Reynolds number used with `target_y_plus`.
+        gmsh_timeout_seconds: Timeout for Gmsh.
+        solver_backend: `neuralfoil` or `su2`.
+        reynolds_number: Optional direct Reynolds number override.
+        mach: Optional direct Mach number override.
+        max_iterations: Solver iteration limit.
+        turbulence_model: SU2 solver family.
+        cfl_number: SU2 CFL number.
+        convergence_residual: SU2 convergence residual target.
+        su2_timeout_seconds: Timeout for `SU2_CFD`.
+    """
+    solver_backend, validation_error = member(
+        solver_backend,
+        "solver_backend",
+        SOLVER_BACKENDS,
+    )
+    if validation_error:
+        return error(validation_error)
+
+    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
+    if validation_error:
+        return error(validation_error)
+
+    if solver_backend == "su2" and mesh_format == "placeholder":
+        mesh_format = "su2"
+
+    geometry = generate_airfoil_geometry(
+        naca_code=naca_code,
+        chord_length=chord_length,
+        n_points_per_side=n_points_per_side,
+        normalize_geometry=normalize_geometry,
+    )
+    if geometry.get("status") != "success":
+        return {
+            "status": "error",
+            "failed_step": "generate_airfoil_geometry",
+            "geometry": geometry,
+        }
+
+    mesh = generate_2d_mesh(
+        geometry_file=geometry["file_path"],
+        domain_size=domain_size,
+        mesh_density=mesh_density,
+        mesh_format=mesh_format,
+        wake_length=wake_length,
+        surface_points=surface_points,
+        boundary_layer_layers=boundary_layer_layers,
+        first_cell_height=first_cell_height,
+        growth_rate=growth_rate,
+        target_y_plus=target_y_plus,
+        reference_reynolds_number=reference_reynolds_number,
+        gmsh_timeout_seconds=gmsh_timeout_seconds,
+    )
+    if mesh.get("status") != "success":
+        return {
+            "status": "error",
+            "failed_step": "generate_2d_mesh",
+            "geometry": geometry,
+            "mesh": mesh,
+        }
+
+    solver = run_cfd_solver(
+        mesh_file=mesh["mesh_file"],
+        velocity=velocity,
+        angle_of_attack=angle_of_attack,
+        max_iterations=max_iterations,
+        solver_backend=solver_backend,
+        reynolds_number=reynolds_number,
+        mach=mach,
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        convergence_residual=convergence_residual,
+        su2_timeout_seconds=su2_timeout_seconds,
+    )
+    if solver.get("status") != "converged":
+        return {
+            "status": "error",
+            "failed_step": "run_cfd_solver",
+            "geometry": geometry,
+            "mesh": mesh,
+            "solver": solver,
+        }
+
+    return {
+        "status": "converged",
+        "workflow": "generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
+        "job_id": solver["job_id"],
+        "geometry_file": geometry["file_path"],
+        "mesh_file": mesh["mesh_file"],
+        "working_dir": solver["working_dir"],
+        "solver_backend": solver_backend,
+        "geometry": geometry,
+        "mesh": mesh,
+        "solver": solver,
+        "next_step": (
+            "Call visualize_cfd_results with this job_id. Use plot_kind='dashboard' "
+            "for a complete first visualization."
+        ),
     }
 
 

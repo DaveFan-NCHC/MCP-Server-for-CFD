@@ -18,18 +18,36 @@ def is_in_workspace(path: Path) -> bool:
     return True
 
 
+def _workspace_mapped_candidate(path: Path) -> Path | None:
+    parts = path.parts
+    if "jobs" not in parts:
+        return None
+    relative_parts = parts[parts.index("jobs") + 1 :]
+    if not relative_parts:
+        return None
+    return WORKSPACE.joinpath(*relative_parts)
+
+
 def resolve_in_workspace(path_str: str, suffix: str | None = None) -> Path | None:
-    """Best-effort lookup that never accepts files outside WORKSPACE."""
+    """Resolve exact workspace paths without selecting ambiguous fallback files."""
     raw = str(path_str).strip()
+    if not raw:
+        return None
     p = Path(raw) if raw else Path()
 
     candidates: list[Path] = []
     if raw:
         if p.is_absolute():
             candidates.append(p)
+            mapped = _workspace_mapped_candidate(p)
+            if mapped is not None:
+                candidates.append(mapped)
         else:
             candidates.append(WORKSPACE / p)
             candidates.append((Path.cwd() / p).resolve())
+            mapped = _workspace_mapped_candidate(p)
+            if mapped is not None:
+                candidates.append(mapped)
 
     for candidate in candidates:
         resolved = candidate.resolve()
@@ -38,33 +56,6 @@ def resolve_in_workspace(path_str: str, suffix: str | None = None) -> Path | Non
         if resolved.is_file() and (suffix is None or resolved.suffix == suffix):
             return resolved
 
-    if raw and p.is_absolute():
-        return None
-
-    if raw and p.name:
-        matches = sorted(
-            (
-                f
-                for f in WORKSPACE.rglob(p.name)
-                if f.is_file() and (suffix is None or f.suffix == suffix)
-            ),
-            key=lambda f: f.stat().st_mtime,
-            reverse=True,
-        )
-        if matches:
-            return matches[0].resolve()
-
-    if raw:
-        return None
-
-    if suffix:
-        candidates = sorted(
-            (f for f in WORKSPACE.rglob(f"*{suffix}") if f.is_file()),
-            key=lambda f: f.stat().st_mtime,
-            reverse=True,
-        )
-        if candidates:
-            return candidates[0].resolve()
     return None
 
 
