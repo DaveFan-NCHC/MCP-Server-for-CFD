@@ -74,6 +74,11 @@ Create or start OpenWebUI first if that network does not exist.
 
 ## Backend Notes
 
+`generate_airfoil_geometry` supports NACA 4-digit and AeroSandbox-supported
+5-digit codes, for example `0012`, `2412`, and `23012`. NACA 6-series codes
+such as `63-215` are rejected for now rather than approximated with unverified
+geometry.
+
 `solver_backend="neuralfoil"` is the default and does not consume mesh files.
 Use `generate_2d_mesh(mesh_format="placeholder")` for this fast workflow.
 

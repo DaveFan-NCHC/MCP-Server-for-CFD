@@ -29,6 +29,11 @@ In OpenWebUI, create two MCP connections if both services are available:
 
 ## Tool Workflow
 
+Supported built-in NACA geometry codes are 4-digit and AeroSandbox-supported
+5-digit codes, such as `0012`, `2412`, and `23012`. Do not use NACA 6-series
+codes such as `63-215`; the server intentionally rejects them until a verified
+6-series coordinate source is added.
+
 Prefer `run_airfoil_workflow` for OpenWebUI agents. It performs geometry, mesh,
 and solver steps in one server-side call, so the agent does not need to pass
 intermediate file paths.

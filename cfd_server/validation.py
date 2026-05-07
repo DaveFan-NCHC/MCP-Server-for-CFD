@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-NACA_4_RE = re.compile(r"^\d{4}$")
+NACA_4_OR_5_RE = re.compile(r"^\d{4,5}$")
 
 
 def error(message: str, **extra: Any) -> dict[str, Any]:
@@ -16,8 +16,18 @@ def normalize_naca_code(naca_code: str) -> tuple[str | None, str | None]:
     code = str(naca_code).strip().lower()
     if code.startswith("naca"):
         code = code[4:]
-    if not NACA_4_RE.fullmatch(code):
-        return None, "naca_code must be a NACA 4-digit code, e.g. '0012' or '2412'."
+    if "-" in code or (code.isdigit() and len(code) == 5 and code.startswith("6")):
+        return (
+            None,
+            "NACA 6-series airfoils are not supported yet. "
+            "Use a supported 4/5-digit NACA code such as '0012', '2412', or '23012'.",
+        )
+    if not NACA_4_OR_5_RE.fullmatch(code):
+        return (
+            None,
+            "naca_code must be a supported NACA 4- or 5-digit code, "
+            "e.g. '0012', '2412', or '23012'.",
+        )
     return code, None
 
 

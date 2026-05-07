@@ -74,10 +74,11 @@ def generate_airfoil_geometry(
     n_points_per_side: int = 200,
     normalize_geometry: bool = True,
 ) -> dict:
-    """Generate NACA 4-digit airfoil 2D coordinates and save to a .dat file.
+    """Generate NACA 4- or 5-digit airfoil 2D coordinates and save to a .dat file.
 
     Args:
-        naca_code: 4-digit NACA code, e.g. "0012", "2412".
+        naca_code: Supported NACA 4- or 5-digit code, e.g. "0012", "2412",
+            or "23012". NACA 6-series codes are not supported yet.
         chord_length: Chord length in meters.
         n_points_per_side: Repaneled point count per surface.
         normalize_geometry: Normalize airfoil before scaling to chord_length.
@@ -101,6 +102,14 @@ def generate_airfoil_geometry(
 
     try:
         af = asb.Airfoil(name=f"naca{naca_code}")
+        if af.coordinates is None:
+            return error(
+                f"NACA {naca_code} is not available from the current geometry backend.",
+                hint=(
+                    "Use a supported 4/5-digit code such as '0012', '2412', "
+                    "or '23012'. NACA 6-series geometry is not supported yet."
+                ),
+            )
         if normalize_geometry:
             af = af.normalize()
         af = af.repanel(n_points_per_side=n_points_per_side)
@@ -780,7 +789,8 @@ def run_airfoil_workflow(
     between separate tool calls.
 
     Args:
-        naca_code: 4-digit NACA code, e.g. `0012` or `2412`.
+        naca_code: Supported NACA 4- or 5-digit code, e.g. `0012`, `2412`,
+            or `23012`. NACA 6-series codes are not supported yet.
         velocity: Free-stream velocity in m/s.
         angle_of_attack: Angle of attack in degrees.
         chord_length: Chord length in meters.

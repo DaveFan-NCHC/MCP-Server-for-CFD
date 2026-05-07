@@ -52,6 +52,36 @@ async def main() -> None:
             print(json.dumps(d1, indent=2))
             assert d1["status"] == "success", d1
 
+            print("\n[1b/5] generate_airfoil_geometry(naca_code='23012')")
+            r1b = await session.call_tool(
+                "generate_airfoil_geometry",
+                {
+                    "naca_code": "23012",
+                    "chord_length": 1.0,
+                    "n_points_per_side": 80,
+                    "normalize_geometry": True,
+                },
+            )
+            d1b = _extract_json(r1b)
+            print(json.dumps(d1b, indent=2))
+            assert d1b["status"] == "success", d1b
+            assert d1b["naca_code"] == "23012", d1b
+
+            print("\n[1c/5] generate_airfoil_geometry(naca_code='63-215') should fail clearly")
+            r1c = await session.call_tool(
+                "generate_airfoil_geometry",
+                {
+                    "naca_code": "63-215",
+                    "chord_length": 1.0,
+                    "n_points_per_side": 80,
+                    "normalize_geometry": True,
+                },
+            )
+            d1c = _extract_json(r1c)
+            print(json.dumps(d1c, indent=2))
+            assert d1c["status"] == "error", d1c
+            assert "6-series" in d1c["message"], d1c
+
             # Step 2: Mesh
             print("\n[2/5] generate_2d_mesh(...)")
             r2 = await session.call_tool(
