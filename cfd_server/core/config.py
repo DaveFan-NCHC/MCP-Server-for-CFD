@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-WORKSPACE = (Path(__file__).resolve().parent.parent / "jobs").resolve()
+WORKSPACE = (Path(__file__).resolve().parents[2] / "jobs").resolve()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
 
 JOBS: dict[str, dict[str, Any]] = {}

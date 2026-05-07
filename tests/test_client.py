@@ -19,11 +19,12 @@ def _extract_json(result) -> dict:
 
 
 async def main() -> None:
-    here = Path(__file__).parent
+    here = Path(__file__).resolve().parent
+    repo_root = here.parent
     params = StdioServerParameters(
         command="uv",
-        args=["run", "python", "server.py", "stdio"],
-        cwd=str(here),
+        args=["run", "python", "-m", "cfd_server.server", "stdio"],
+        cwd=str(repo_root),
     )
 
     async with stdio_client(params) as (read, write):

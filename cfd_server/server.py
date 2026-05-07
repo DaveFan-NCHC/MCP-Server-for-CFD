@@ -20,7 +20,7 @@ import aerosandbox as asb
 
 from mcp.server.fastmcp import FastMCP, Image
 
-from cfd_server.config import (
+from cfd_server.core.config import (
     AIR_KINEMATIC_VISCOSITY,
     DEFAULT_INCLUDE_360_DEG_EFFECTS,
     DEFAULT_MODEL_SIZE,
@@ -35,14 +35,14 @@ from cfd_server.config import (
     SOLVER_BACKENDS,
     WORKSPACE,
 )
-from cfd_server.gmsh_mesh import GmshMeshSettings, generate_su2_mesh
-from cfd_server.neuralfoil import (
+from cfd_server.mesh.gmsh import GmshMeshSettings, generate_su2_mesh
+from cfd_server.solvers.neuralfoil import (
     NeuralFoilSettings,
     extract_cp_distribution,
     run_neuralfoil,
 )
-from cfd_server.plotting import render_visualization
-from cfd_server.storage import (
+from cfd_server.visualization.plotting import render_visualization
+from cfd_server.core.storage import (
     geometry_metadata,
     mesh_metadata,
     mesh_metadata_path,
@@ -51,8 +51,8 @@ from cfd_server.storage import (
     store_job,
     write_json,
 )
-from cfd_server.su2_backend import SU2Settings, run_su2_case
-from cfd_server.validation import (
+from cfd_server.solvers.su2 import SU2Settings, run_su2_case
+from cfd_server.core.validation import (
     error,
     finite_float,
     fraction,

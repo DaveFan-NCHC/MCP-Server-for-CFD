@@ -10,7 +10,13 @@ Python 3.11+ is supported.
 
 ```bash
 uv sync
-uv run python test_client.py
+uv run python -m cfd_server.server
+```
+
+Run the stdio MCP integration test:
+
+```bash
+uv run python tests/test_client.py
 ```
 
 ## Docker Image

@@ -9,7 +9,7 @@ from typing import Any
 import matplotlib.tri as mtri
 import numpy as np
 
-from .config import WORKSPACE
+from cfd_server.core.config import WORKSPACE
 
 
 @dataclass(frozen=True)

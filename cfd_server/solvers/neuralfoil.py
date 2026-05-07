@@ -6,7 +6,7 @@ from typing import Any
 import aerosandbox as asb
 import numpy as np
 
-from .config import (
+from cfd_server.core.config import (
     DEFAULT_INCLUDE_360_DEG_EFFECTS,
     DEFAULT_MODEL_SIZE,
     DEFAULT_N_CRIT,

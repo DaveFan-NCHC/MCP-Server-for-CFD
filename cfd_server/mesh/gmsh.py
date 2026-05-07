@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from .config import GMSH_EXECUTABLE, MESH_CELL_COUNTS
+from cfd_server.core.config import GMSH_EXECUTABLE, MESH_CELL_COUNTS
 
 
 @dataclass(frozen=True)

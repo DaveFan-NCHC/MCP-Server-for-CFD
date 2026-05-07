@@ -7,7 +7,7 @@ description: Operate this repository's CFD MCP server endpoint and tools. Use wh
 
 ## Endpoint Selection
 
-Use the MCP client tool interface, not ad hoc REST paths. The server exposes MCP tools over the default `streamable-http` transport when started with `python server.py`.
+Use the MCP client tool interface, not ad hoc REST paths. The server exposes MCP tools over the default `streamable-http` transport when started with `python -m cfd_server.server`.
 
 Use the single SU2-enabled endpoint:
 

@@ -10,13 +10,13 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from .neuralfoil import (
+from cfd_server.solvers.neuralfoil import (
     NF_X_STATIONS,
     compute_polar,
     lift_to_drag,
     settings_from_job,
 )
-from .su2_visualization import (
+from .su2 import (
     make_triangulation,
     surface_cp_data,
     volume_field_data,

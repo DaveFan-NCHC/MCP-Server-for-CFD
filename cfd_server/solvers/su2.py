@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import SU2_SOLVER_EXECUTABLE
+from cfd_server.core.config import SU2_SOLVER_EXECUTABLE
 
 
 @dataclass(frozen=True)

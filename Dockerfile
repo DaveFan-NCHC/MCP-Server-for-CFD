@@ -18,7 +18,7 @@ RUN micromamba install -y -n base -f /tmp/environment.su2.yml \
 COPY --chown=$MAMBA_USER:$MAMBA_USER pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --python /opt/conda/bin/python
 
-COPY --chown=$MAMBA_USER:$MAMBA_USER README.md server.py test_client.py ./
+COPY --chown=$MAMBA_USER:$MAMBA_USER README.md ./
 COPY --chown=$MAMBA_USER:$MAMBA_USER cfd_server ./cfd_server
 RUN mkdir -p /app/jobs
 
@@ -27,6 +27,6 @@ EXPOSE 8765
 USER root
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD /app/.venv/bin/python -c "import shutil; import server; assert shutil.which('SU2_CFD'); assert shutil.which('gmsh')" || exit 1
+    CMD /app/.venv/bin/python -c "import shutil; import cfd_server.server; assert shutil.which('SU2_CFD'); assert shutil.which('gmsh')" || exit 1
 
-CMD ["/app/.venv/bin/python", "server.py"]
+CMD ["/app/.venv/bin/python", "-m", "cfd_server.server"]
