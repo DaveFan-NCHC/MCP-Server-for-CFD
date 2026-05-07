@@ -2,7 +2,7 @@ services:
   cfd-mcp:
     build:
       context: .
-    image: mcp-server-for-cfd:local
+    image: mcp-server-for-cfd:su2-local
     container_name: mcp-server-for-cfd
     ports:
       - "8765:8765"
@@ -12,28 +12,6 @@ services:
         aliases:
           - cfd-mcp
           - mcp-server-for-cfd
-    volumes:
-      - ./jobs:/app/jobs
-    environment:
-      PYTHONUNBUFFERED: "1"
-    restart: unless-stopped
-
-  cfd-mcp-su2:
-    profiles:
-      - su2
-    build:
-      context: .
-      dockerfile: Dockerfile.su2
-    image: mcp-server-for-cfd:su2-local
-    container_name: mcp-server-for-cfd-su2
-    ports:
-      - "8766:8765"
-    networks:
-      default:
-      open-webui:
-        aliases:
-          - cfd-mcp-su2
-          - mcp-server-for-cfd-su2
     volumes:
       - ./jobs:/app/jobs
     environment:

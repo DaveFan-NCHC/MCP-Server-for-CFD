@@ -235,8 +235,8 @@ def generate_su2_mesh(
         return {
             "status": "error",
             "message": (
-                f"{GMSH_EXECUTABLE} was not found on PATH. Use Dockerfile.su2 "
-                "or install Gmsh to generate real SU2 meshes."
+                f"{GMSH_EXECUTABLE} was not found on PATH. Use the project "
+                "Docker image or install Gmsh to generate real SU2 meshes."
             ),
         }
 

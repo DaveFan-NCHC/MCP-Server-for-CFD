@@ -1,6 +1,6 @@
 ---
 name: cfd-mcp-endpoint
-description: Operate this repository's CFD MCP server endpoints and tools. Use when an LLM or agent needs to connect to the MCP endpoint from OpenWebUI or another MCP client, choose between NeuralFoil and SU2/Gmsh services, run the airfoil CFD workflow, call the MCP tools in the correct order, or interpret tool results and visualization limitations.
+description: Operate this repository's CFD MCP server endpoint and tools. Use when an LLM or agent needs to connect to the MCP endpoint from OpenWebUI or another MCP client, choose between NeuralFoil and SU2/Gmsh solver backends, run the airfoil CFD workflow, call the MCP tools in the correct order, or interpret tool results and visualization limitations.
 ---
 
 # CFD MCP Endpoint
@@ -9,23 +9,19 @@ description: Operate this repository's CFD MCP server endpoints and tools. Use w
 
 Use the MCP client tool interface, not ad hoc REST paths. The server exposes MCP tools over the default `streamable-http` transport when started with `python server.py`.
 
-Choose one endpoint:
+Use the single SU2-enabled endpoint:
 
-- **Fast NeuralFoil service**
-  - Host URL: `http://localhost:8765`
-  - Docker/OpenWebUI network URL: `http://cfd-mcp:8765`
-  - Start with: `docker compose up --build cfd-mcp`
+- Host URL: `http://localhost:8765`
+- Docker/OpenWebUI network URL: `http://cfd-mcp:8765`
+- Start with: `docker compose up --build cfd-mcp`
 
-- **Real Gmsh + SU2 service**
-  - Host URL: `http://localhost:8766`
-  - Docker/OpenWebUI network URL: `http://cfd-mcp-su2:8765`
-  - Start standalone with: `docker compose -f docker-compose.su2.yaml up --build`
-  - Or start the profiled service with: `docker compose --profile su2 up --build cfd-mcp-su2`
+The Docker image includes both the fast NeuralFoil backend and the real Gmsh +
+SU2 backend. Choose the backend with each tool call's `solver_backend`
+parameter, not by switching MCP endpoints.
 
-In OpenWebUI, create two MCP connections if both services are available:
+In OpenWebUI, create one MCP connection:
 
-- `CFD NeuralFoil` -> `http://cfd-mcp:8765`
-- `CFD SU2` -> `http://cfd-mcp-su2:8765`
+- `CFD MCP` -> `http://cfd-mcp:8765`
 
 ## Tool Workflow
 
@@ -107,7 +103,8 @@ For NeuralFoil `polar`, `drag_polar`, and `dashboard`, set `alpha_min`, `alpha_m
 
 ## Gmsh + SU2 Workflow
 
-Use this for real mesh generation, `SU2_CFD` solving, and SU2 contour plots. This requires the SU2/Gmsh endpoint, not the lightweight NeuralFoil endpoint.
+Use this for real mesh generation, `SU2_CFD` solving, and SU2 contour plots.
+This uses the same MCP endpoint as NeuralFoil, with `solver_backend="su2"`.
 
 Preferred one-shot call:
 
@@ -201,9 +198,8 @@ For SU2 final figures, prefer `dashboard` first, then offer `cp`, `mach`, and `p
 ## Guardrails
 
 - Do not pass a placeholder `.msh` mesh to `solver_backend="su2"`.
-- Do not request `mesh_format="su2"` from the lightweight NeuralFoil container unless Gmsh is installed there.
 - Prefer `run_airfoil_workflow` when operating through an autonomous agent; it
   prevents stale or nonexistent intermediate path errors.
 - Treat low-iteration SU2 smoke-test results as integration checks, not trustworthy CFD.
 - For credible SU2 results, increase `max_iterations`, review convergence, and use mesh-quality judgment before presenting values as final engineering data.
-- If OpenWebUI is in Docker, use service DNS names (`cfd-mcp` or `cfd-mcp-su2`), not `localhost`.
+- If OpenWebUI is in Docker, use the service DNS name `cfd-mcp`, not `localhost`.

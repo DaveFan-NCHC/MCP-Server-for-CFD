@@ -1,8 +1,8 @@
 # MCP Server for CFD
 
-MCP server for airfoil CFD workflows. The default backend is a fast NeuralFoil
-surrogate. A SU2 runtime image is also provided for Gmsh-generated real-mesh CFD
-runs.
+MCP server for airfoil CFD workflows. The Docker image is SU2-enabled by
+default: it includes the fast NeuralFoil surrogate backend plus Gmsh and SU2 for
+real-mesh CFD runs.
 
 ## Python Environment
 
@@ -13,28 +13,19 @@ uv sync
 uv run python test_client.py
 ```
 
-## Docker Images
+## Docker Image
 
-### Lightweight NeuralFoil Image
-
-This image contains the MCP server and Python dependencies only.
-
-```bash
-docker build -t mcp-server-for-cfd:local .
-docker run --rm -p 8765:8765 -v "$PWD/jobs:/app/jobs" mcp-server-for-cfd:local
-```
-
-### SU2 Image
-
-This image uses conda-forge to install:
+The default image installs:
 
 - `SU2_CFD`
 - `gmsh`
 - Python 3.11
 - `uv`
 
+It can run both `solver_backend="neuralfoil"` and `solver_backend="su2"`.
+
 ```bash
-docker build -f Dockerfile.su2 -t mcp-server-for-cfd:su2-local .
+docker build -t mcp-server-for-cfd:su2-local .
 docker run --rm -p 8765:8765 -v "$PWD/jobs:/app/jobs" mcp-server-for-cfd:su2-local
 ```
 
@@ -47,30 +38,15 @@ docker run --rm mcp-server-for-cfd:su2-local gmsh --version
 
 ## Docker Compose
 
-Default lightweight server:
+Start the single SU2-enabled MCP service:
 
 ```bash
 docker compose up --build cfd-mcp
 ```
 
-Standalone SU2/Gmsh server on host port `8766`:
-
-```bash
-docker compose -f docker-compose.su2.yaml up --build
-```
-
-The standalone SU2 compose file does not require the OpenWebUI external network.
-It builds from `Dockerfile.su2`, installs `SU2_CFD` and `gmsh`, and mounts
-`./jobs` to `/app/jobs`.
-
-The main compose file also includes an optional SU2 profile:
-
-```bash
-docker compose --profile su2 up --build cfd-mcp-su2
-```
-
-The main `docker-compose.yaml` joins the external `open-webui_default` network.
-Create or start OpenWebUI first if that network does not exist.
+The service listens on host port `8765` and joins the external
+`open-webui_default` network. Create or start OpenWebUI first if that network
+does not exist.
 
 ## Backend Notes
 
@@ -144,7 +120,7 @@ visualize_cfd_results(job_id="...", plot_kind="mach")
 visualize_cfd_results(job_id="...", plot_kind="pressure")
 ```
 
-SU2 visualizations read the solver's `surface_flow*.vtu` and `flow*.vtu`
+SU2 visualizations read the solver's exact `surface_flow.vtu` and `flow.vtu`
 outputs. Supported SU2 plot kinds are `summary`, `cp`, `mach`, `field`,
 `pressure`, and `dashboard`. SU2 polar sweeps are not implemented yet.
 
