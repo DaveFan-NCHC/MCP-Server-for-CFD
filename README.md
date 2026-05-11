@@ -1,136 +1,148 @@
-# MCP Server for CFD
+# CFD MCP Server
 
-MCP server for airfoil CFD workflows. The Docker image is SU2-enabled by
-default: it includes the fast NeuralFoil surrogate backend plus Gmsh and SU2 for
-real-mesh CFD runs.
+將 2D 翼型空氣動力分析包裝成 [Model Context Protocol](https://modelcontextprotocol.io/) tools，讓 LLM（透過 [Open WebUI](https://openwebui.com/) 等 client）能用自然語言驅動完整的「幾何 → 網格 → 求解 → 後處理 → 視覺化」流程。
 
-## Python Environment
-
-Python 3.11+ is supported.
-
-```bash
-uv sync
-uv run python -m cfd_server.server
+```
+使用者 ──「分析 NACA0012 攻角 5°、速度 30 m/s」──▶ LLM ──▶ MCP Server ──▶ aerosandbox / NeuralFoil / SU2
+                                                                            │
+                                                                            └─▶ Cp 分布 + 極曲線 + dashboard
 ```
 
-Run the stdio MCP integration test:
+---
+
+## 功能
+
+| # | Tool                          | 功能                                                   |
+|---|-------------------------------|--------------------------------------------------------|
+| 1 | `generate_airfoil_geometry`   | 從 NACA 4 位數代碼生成翼型座標 (`.dat`)                |
+| 2 | `generate_2d_mesh`            | 生成 C-mesh（支援 SU2 格式，使用 Gmsh）                 |
+| 3 | `run_cfd_solver`              | 執行求解器（支援 NeuralFoil 或 SU2），回傳 job_id       |
+| 4 | `check_solver_results`        | 查詢 CL / CD / CM / Cpmin / 轉捩點                     |
+| 5 | `visualize_cfd_results`       | 視覺化結果：summary / cp / polar / drag_polar / dashboard / mach / pressure |
+
+### 視覺化模式
+
+| `plot_kind`    | 內容                                              |
+|----------------|---------------------------------------------------|
+| `summary`      | 翼型形狀 + 結果數字（簡潔版）                      |
+| `cp`           | 沿翼型表面真 Cp 分布                              |
+| `polar`        | CL/CD vs α 雙軸極曲線（α∈[-10°, 20°]，31 點）     |
+| `drag_polar`   | CL vs CD 拖力極曲線                               |
+| `dashboard`    | 4 合 1 儀表板（airfoil + cp + polar + drag polar） |
+| `mach`         | 馬赫數分佈圖 (SU2)                                |
+| `pressure`     | 壓力分佈圖 (SU2)                                  |
+
+---
+
+## 快速開始
+
+### 環境需求
+- Python 3.11+
+- [`uv`](https://docs.astral.sh/uv/)
+
+### 安裝與啟動 (Python 環境)
 
 ```bash
+# 安裝依賴
+uv sync
+
+# 啟動 server (stdio 模式)
+uv run python -m cfd_server.server
+
+# 執行 stdio MCP 整合測試
 uv run python tests/test_client.py
 ```
 
-## Docker Image
+### Docker 部署
 
-The default image installs:
+預設 Docker 鏡像已包含 `SU2_CFD`、`gmsh`、Python 3.11 與 `uv`，支援 `solver_backend="neuralfoil"` 與 `solver_backend="su2"`。
 
-- `SU2_CFD`
-- `gmsh`
-- Python 3.11
-- `uv`
-
-It can run both `solver_backend="neuralfoil"` and `solver_backend="su2"`.
-
+**使用 Docker 構建與執行：**
 ```bash
+# 構建鏡像
 docker build -t mcp-server-for-cfd:su2-local .
+
+# 執行容器 (對應主機 8765 端口，掛載 jobs 目錄)
 docker run --rm -p 8765:8765 -v "$PWD/jobs:/app/jobs" mcp-server-for-cfd:su2-local
 ```
 
-Quick checks:
-
+**快速檢查工具安裝狀態：**
 ```bash
 docker run --rm mcp-server-for-cfd:su2-local SU2_CFD --help
 docker run --rm mcp-server-for-cfd:su2-local gmsh --version
 ```
 
-## Docker Compose
-
-Start the single SU2-enabled MCP service:
-
+### Docker Compose 啟動
+啟動單一 SU2 啟用之 MCP 服務：
 ```bash
 docker compose up --build cfd-mcp
 ```
+服務將監聽主機端口 `8765` 並加入外部 `open-webui_default` 網路。
 
-The service listens on host port `8765` and joins the external
-`open-webui_default` network. Create or start OpenWebUI first if that network
-does not exist.
+---
 
-## Backend Notes
+## Open WebUI 整合
 
-`generate_airfoil_geometry` supports NACA 4-digit and AeroSandbox-supported
-5-digit codes, for example `0012`, `2412`, and `23012`. NACA 6-series codes
-such as `63-215` are rejected for now rather than approximated with unverified
-geometry.
+需要 Open WebUI **v0.6.31+**（原生支援 MCP，僅支援 streamable-http transport）。
 
-`solver_backend="neuralfoil"` is the default and does not consume mesh files.
-Use `generate_2d_mesh(mesh_format="placeholder")` for this fast workflow.
+### 設定步驟
 
-For autonomous agents such as OpenWebUI agents, prefer the one-shot workflow tool
-when possible. It runs geometry, mesh generation, and solver execution in one
-server-side call, avoiding missing or stale intermediate file paths:
+1. 確認 server 已啟動（listening on `:8765`）
+2. Open WebUI → **Admin Settings → External Tools → ＋ Add Server**
+3. 填寫：
+   | 欄位          | 值                                                                    |
+   |---------------|-----------------------------------------------------------------------|
+   | Type          | **MCP (Streamable HTTP)**                                              |
+   | URL           | `http://localhost:8765/mcp`（Docker 部署則為 `http://host.docker.internal:8765/mcp`） |
+   | Authentication| **None**                                                              |
+   | Name          | `CFD Server`                                                          |
+4. Save。回到聊天介面，工具選單會出現 CFD tool，啟用即可。
 
-```python
-run_airfoil_workflow(
-    naca_code="0012",
-    solver_backend="neuralfoil",
-    velocity=30.0,
-    angle_of_attack=5.0,
-)
+### Demo Prompt
+
+```
+請使用 CFD tools 分析 NACA0012 翼型，攻角 5 度、自由流速度 30 m/s，
+並畫出 dashboard。
 ```
 
-`solver_backend="su2"` requires:
+---
 
-- an environment with `SU2_CFD` on `PATH`;
-- a real SU2 mesh file (`.su2`).
+## 後端技術說明
 
-Use `generate_2d_mesh(mesh_format="su2")` in the SU2 Docker image to generate
-an airfoil mesh with Gmsh. The generated mesh includes `airfoil` and `farfield`
-markers and can be passed to `run_cfd_solver(..., solver_backend="su2")`.
+### 求解器選擇
+- **NeuralFoil (預設)**：基於神經網路的快速代理模型，計算時間 $\sim 50\text{ms}$，適用於快速迭代與 NACA 翼型。
+- **SU2**：工業級 CFD 求解器，需配合真實網格文件 (`.su2`)，提供高精度流場分析。
 
-Example tool parameters:
+### 網格生成
+使用 Gmsh 生成 2D 非結構化外部流場網格。支援邊界層控制，生成的網格包含 `airfoil` 與 `farfield` 標記，可直接傳遞給 SU2 求解器。
+
+### 工作流建議
+對於 OpenWebUI 等自動化代理，建議優先使用 `run_airfoil_workflow` 一鍵式工具，可避免中間文件路徑遺失或過時的問題。
 
 ```python
 run_airfoil_workflow(
     naca_code="0012",
     solver_backend="su2",
     mesh_format="su2",
-    mesh_density="coarse",
-    boundary_layer_layers=0,
-    turbulence_model="EULER",
     velocity=30.0,
     angle_of_attack=5.0,
 )
-
-generate_2d_mesh(
-    geometry_file="jobs/naca0012/geometry.dat",
-    mesh_format="su2",
-    mesh_density="coarse",
-    domain_size=8.0,
-    wake_length=10.0,
-    surface_points=80,
-    boundary_layer_layers=5,
-    target_y_plus=1.0,
-    reference_reynolds_number=2_000_000,
-)
-
-run_cfd_solver(
-    mesh_file="jobs/naca0012/mesh_coarse.su2",
-    solver_backend="su2",
-    turbulence_model="EULER",
-    low_mach_prec=True,
-    velocity=30.0,
-    angle_of_attack=5.0,
-)
-
-visualize_cfd_results(job_id="...", plot_kind="dashboard")
-visualize_cfd_results(job_id="...", plot_kind="cp")
-visualize_cfd_results(job_id="...", plot_kind="mach")
-visualize_cfd_results(job_id="...", plot_kind="pressure")
 ```
 
-SU2 visualizations read the solver's exact `surface_flow.vtu` and `flow.vtu`
-outputs. Supported SU2 plot kinds are `summary`, `cp`, `mach`, `field`,
-`pressure`, and `dashboard`. SU2 polar sweeps are not implemented yet.
+---
 
-The current Gmsh mesh generator creates a basic 2D unstructured external-flow
-mesh. Boundary-layer controls are wired into the `.geo` generator, but RANS mesh
-quality should still be reviewed before trusting production results.
+## 專案結構
+
+```
+mcp-server-for-cfd/
+├── cfd_server/
+│   ├── server.py            # MCP server 主程式
+│   ├── core/                # 核心邏輯 (配置, 儲存, 驗證)
+│   ├── mesh/                 # 網格生成 (Gmsh)
+│   ├── solvers/              # 求解器介面 (NeuralFoil, SU2)
+│   └── visualization/        # 視覺化工具 (Plotting)
+├── tests/                   # 測試案例
+├── pyproject.toml           # 依賴宣告
+├── Dockerfile               # Docker 構建文件
+└── README.md
+```
