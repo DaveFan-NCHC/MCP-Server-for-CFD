@@ -15,10 +15,10 @@
 | # | Tool                          | 功能                                                   |
 |---|-------------------------------|--------------------------------------------------------|
 | 1 | `generate_airfoil_geometry`   | 從 NACA 4 位數代碼生成翼型座標 (`.dat`)                |
-| 2 | `generate_2d_mesh`            | 生成 C-mesh（支援 SU2 格式，使用 Gmsh）                 |
+| 2 | `generate_2d_mesh`            | 生成 C-mesh（支援 SU2 格式，使用 Gmsh），並輸出網格預覽 PNG |
 | 3 | `run_cfd_solver`              | 執行求解器（支援 NeuralFoil 或 SU2），回傳 job_id       |
 | 4 | `check_solver_results`        | 查詢 CL / CD / CM / Cpmin / 轉捩點                     |
-| 5 | `visualize_cfd_results`       | 視覺化結果：summary / cp / polar / drag_polar / dashboard / mach / pressure |
+| 5 | `visualize_cfd_results`       | 回傳文字摘要與視覺化圖片：summary / cp / polar / drag_polar / mesh / dashboard / mach / pressure |
 
 ### 視覺化模式
 
@@ -28,7 +28,8 @@
 | `cp`           | 沿翼型表面真 Cp 分布                              |
 | `polar`        | CL/CD vs α 雙軸極曲線（α∈[-10°, 20°]，31 點）     |
 | `drag_polar`   | CL vs CD 拖力極曲線                               |
-| `dashboard`    | 4 合 1 儀表板（airfoil + cp + polar + drag polar） |
+| `mesh`         | 網格預覽圖                                        |
+| `dashboard`    | CFD 4 合 1 儀表板，並額外回傳網格預覽圖            |
 | `mach`         | 馬赫數分佈圖 (SU2)                                |
 | `pressure`     | 壓力分佈圖 (SU2)                                  |
 
@@ -115,6 +116,7 @@ docker compose up --build cfd-mcp
 
 ### 網格生成
 使用 Gmsh 生成 2D 非結構化外部流場網格。支援邊界層控制，生成的網格包含 `airfoil` 與 `farfield` 標記，可直接傳遞給 SU2 求解器。
+`generate_2d_mesh` 成功時會額外回傳 `mesh_image_file`，指向同目錄下的網格預覽 PNG。
 
 ### 工作流建議
 對於 OpenWebUI 等自動化代理，建議優先使用 `run_airfoil_workflow` 一鍵式工具，可避免中間文件路徑遺失或過時的問題。

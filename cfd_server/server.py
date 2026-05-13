@@ -42,6 +42,7 @@ from cfd_server.solvers.neuralfoil import (
     run_neuralfoil,
 )
 from cfd_server.visualization.plotting import render_visualization
+from cfd_server.visualization.mesh import render_mesh_preview
 from cfd_server.core.storage import (
     geometry_metadata,
     mesh_metadata,
@@ -65,6 +66,78 @@ from cfd_server.core.validation import (
 )
 
 mcp = FastMCP("cfd-server", host="0.0.0.0", port=8765)
+
+
+def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> dict:
+    image_file = mesh_file.with_suffix(".png")
+    try:
+        render_mesh_preview(
+            mesh_file=mesh_file,
+            geometry_file=geometry_file,
+            output_file=image_file,
+            naca_code=str(result["naca_code"]),
+            chord_length=float(result["chord_length"]),
+            domain_size=float(result["domain_size"]),
+            mesh_density=str(result["mesh_density"]),
+            mesh_format=str(result["mesh_format"]),
+        )
+        result["mesh_image_file"] = str(image_file)
+    except Exception as e:
+        result["mesh_image_error"] = str(e)
+    return result
+
+
+def _resolve_mesh_path_from_job(job: dict) -> Path | None:
+    mesh_file = str(job.get("source_mesh_file") or job.get("mesh_file") or "")
+    suffix = Path(mesh_file).suffix
+    if suffix:
+        mesh_path = resolve_in_workspace(mesh_file, suffix=suffix)
+        if mesh_path is not None:
+            return mesh_path
+    for candidate_suffix in (".su2", ".msh"):
+        mesh_path = resolve_in_workspace(mesh_file, suffix=candidate_suffix)
+        if mesh_path is not None:
+            return mesh_path
+    return None
+
+
+def _mesh_preview_bytes_from_job(job: dict) -> bytes:
+    mesh_path = _resolve_mesh_path_from_job(job)
+    if mesh_path is None:
+        raise FileNotFoundError(f"Mesh not found for job: {job.get('mesh_file')}")
+
+    meta = job.get("mesh_metadata")
+    if not isinstance(meta, dict):
+        meta = mesh_metadata(mesh_path) or {}
+
+    image_file = str(job.get("mesh_image_file") or meta.get("mesh_image_file") or "")
+    image_path = resolve_in_workspace(image_file, suffix=".png") if image_file else None
+    if image_path is not None:
+        return image_path.read_bytes()
+
+    mesh_format = str(meta.get("mesh_format") or mesh_path.suffix.lstrip(".") or "")
+    if mesh_format == "msh":
+        mesh_format = "placeholder"
+
+    geometry_file = str(meta.get("geometry_file") or "")
+    geometry_path = resolve_in_workspace(geometry_file, suffix=".dat")
+    if geometry_path is None and mesh_format != "su2":
+        raise FileNotFoundError(
+            "Mesh preview image is missing and geometry metadata is unavailable."
+        )
+
+    output_path = mesh_path.with_suffix(".png")
+    render_mesh_preview(
+        mesh_file=mesh_path,
+        geometry_file=geometry_path or mesh_path,
+        output_file=output_path,
+        naca_code=str(meta.get("naca_code") or job.get("naca_code")),
+        chord_length=float(meta.get("chord_length") or job.get("chord_length", 1.0)),
+        domain_size=float(meta.get("domain_size") or 15.0),
+        mesh_density=str(meta.get("mesh_density") or "unknown"),
+        mesh_format=mesh_format,
+    )
+    return output_path.read_bytes()
 
 
 @mcp.tool()
@@ -336,6 +409,11 @@ def generate_2d_mesh(
             "gmsh_command": mesh_result["gmsh_command"],
             "note": "This mesh is intended for solver_backend='su2'.",
         }
+        _add_mesh_preview(
+            result,
+            mesh_file=Path(mesh_result["mesh_file"]),
+            geometry_file=geom_path,
+        )
         write_json(mesh_metadata_path(Path(mesh_result["mesh_file"])), result)
         return result
 
@@ -379,6 +457,7 @@ def generate_2d_mesh(
         "solver_effective": False,
         "note": "This is a placeholder mesh. NeuralFoil does not consume mesh files.",
     }
+    _add_mesh_preview(result, mesh_file=mesh_path, geometry_file=geom_path)
     write_json(mesh_metadata_path(mesh_path), result)
     return result
 
@@ -642,6 +721,9 @@ def run_cfd_solver(
             "kinematic_viscosity": kinematic_viscosity,
             "speed_of_sound": speed_of_sound,
             "mesh_file": su2_result["mesh_file"],
+            "source_mesh_file": str(mesh_path),
+            "mesh_metadata": mesh_meta,
+            "mesh_image_file": mesh_meta.get("mesh_image_file"),
             "work_dir": su2_result["working_dir"],
             "su2_config_file": su2_result["config_file"],
             "su2_stdout_log": su2_result["stdout_log"],
@@ -733,6 +815,9 @@ def run_cfd_solver(
         "model_size": model_size,
         "include_360_deg_effects": bool(include_360_deg_effects),
         "mesh_file": str(mesh_path),
+        "source_mesh_file": str(mesh_path),
+        "mesh_metadata": mesh_meta,
+        "mesh_image_file": mesh_meta.get("mesh_image_file"),
         "cp_upper": cp_upper,
         "cp_lower": cp_lower,
         "work_dir": str(work_dir),
@@ -982,6 +1067,7 @@ def visualize_cfd_results(
         "polar",
         "drag_polar",
         "summary",
+        "mesh",
         "field",
         "mach",
         "pressure",
@@ -996,8 +1082,9 @@ def visualize_cfd_results(
         job_id: Exact job_id from `run_cfd_solver` or `run_airfoil_workflow`.
             This is required; the server does not choose a job automatically.
         plot_kind: Plot to render. NeuralFoil supports `summary`, `cp`, `polar`,
-            `drag_polar`, and `dashboard`. SU2 supports `summary`, `cp`, `field`,
-            `mach`, `pressure`, and `dashboard`; SU2 polar sweeps are not implemented.
+            `drag_polar`, `mesh`, and `dashboard`. SU2 supports `summary`, `cp`,
+            `field`, `mach`, `pressure`, `mesh`, and `dashboard`; SU2 polar
+            sweeps are not implemented.
         alpha_min: Polar sweep minimum angle in degrees. Used only by NeuralFoil
             `polar`, `drag_polar`, and `dashboard`.
         alpha_max: Polar sweep maximum angle in degrees. Used only by NeuralFoil
@@ -1010,6 +1097,7 @@ def visualize_cfd_results(
         "polar",
         "drag_polar",
         "summary",
+        "mesh",
         "field",
         "mach",
         "pressure",
@@ -1051,13 +1139,28 @@ def visualize_cfd_results(
     if job.get("solver_backend") == "su2" and plot_kind in {"polar", "drag_polar"}:
         return [
             "Error: SU2 visualization does not run polar sweeps yet. "
-            "Use plot_kind='cp', 'field', 'mach', 'pressure', 'dashboard', or 'summary'."
+            "Use plot_kind='cp', 'field', 'mach', 'pressure', 'mesh', 'dashboard', "
+            "or 'summary'."
         ]
 
     if job.get("solver_backend") != "su2" and plot_kind in {"field", "mach", "pressure"}:
         return [
             "Error: field, mach, and pressure plots require SU2 volume output. "
-            "Use plot_kind='cp', 'polar', 'drag_polar', 'dashboard', or 'summary' for NeuralFoil jobs."
+            "Use plot_kind='cp', 'polar', 'drag_polar', 'mesh', 'dashboard', "
+            "or 'summary' for NeuralFoil jobs."
+        ]
+
+    if plot_kind == "mesh":
+        try:
+            mesh_png_bytes = _mesh_preview_bytes_from_job(job)
+        except Exception as e:
+            return [f"Error: failed to render mesh preview for job {resolved_job_id}: {e}"]
+        return [
+            (
+                f"Successfully generated 'mesh' plot for job {resolved_job_id} "
+                f"(NACA{job['naca_code']})."
+            ),
+            Image(data=mesh_png_bytes, format="png"),
         ]
 
     try:
@@ -1072,7 +1175,16 @@ def visualize_cfd_results(
     except Exception as e:
         return [f"Error: failed to render plot for job {resolved_job_id}: {e}"]
 
-    return [summary, Image(data=png_bytes, format="png")]
+    images = [summary, Image(data=png_bytes, format="png")]
+    if plot_kind == "dashboard":
+        try:
+            images.append(Image(data=_mesh_preview_bytes_from_job(job), format="png"))
+        except Exception as e:
+            return [
+                "Error: failed to render mesh preview for dashboard "
+                f"for job {resolved_job_id}: {e}"
+            ]
+    return images
 
 
 if __name__ == "__main__":

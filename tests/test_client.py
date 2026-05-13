@@ -100,6 +100,7 @@ async def main() -> None:
             d2 = _extract_json(r2)
             print(json.dumps(d2, indent=2))
             assert d2["status"] == "success", d2
+            assert Path(d2["mesh_image_file"]).is_file(), d2
 
             print("\n[2b/5] run_cfd_solver(solver_backend='su2') should fail clearly")
             r2b = await session.call_tool(
@@ -139,6 +140,7 @@ async def main() -> None:
                 assert {"airfoil", "farfield"}.issubset(
                     set(d2c["mesh_stats"]["marker_tags"])
                 ), d2c
+                assert Path(d2c["mesh_image_file"]).is_file(), d2c
             else:
                 assert "gmsh was not found" in d2c["message"], d2c
 
@@ -176,7 +178,7 @@ async def main() -> None:
             import base64
 
             saved = []
-            for kind in ["summary", "cp", "polar", "drag_polar", "dashboard"]:
+            for kind in ["summary", "cp", "polar", "drag_polar", "mesh", "dashboard"]:
                 print(f"\n[5/5] visualize_cfd_results(plot_kind='{kind}')")
                 r5 = await session.call_tool(
                     "visualize_cfd_results",
@@ -191,13 +193,25 @@ async def main() -> None:
                 img_blocks = [
                     b for b in r5.content if getattr(b, "type", None) == "image"
                 ]
+                text_blocks = [
+                    b for b in r5.content if getattr(b, "type", None) == "text"
+                ]
                 if not img_blocks:
                     raise RuntimeError(f"No image returned for {kind}: {r5}")
-                png_bytes = base64.b64decode(img_blocks[0].data)
-                out_png = here / f"test_output_{kind}.png"
-                out_png.write_bytes(png_bytes)
-                saved.append(out_png)
-                print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
+                if len(text_blocks) != 1:
+                    raise RuntimeError(f"Expected one summary text for {kind}: {r5}")
+                expected_images = 2 if kind == "dashboard" else 1
+                if len(img_blocks) != expected_images:
+                    raise RuntimeError(
+                        f"Expected {expected_images} image(s) for {kind}: {r5}"
+                    )
+                for index, img_block in enumerate(img_blocks):
+                    png_bytes = base64.b64decode(img_block.data)
+                    suffix = "" if index == 0 else f"_{index + 1}"
+                    out_png = here / f"test_output_{kind}{suffix}.png"
+                    out_png.write_bytes(png_bytes)
+                    saved.append(out_png)
+                    print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
 
             print("\n" + "=" * 60)
             print("ALL STEPS PASSED")
