@@ -322,7 +322,7 @@ def render_mesh_preview(
             fontsize=11,
         )
         output_file.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_file, format="png", dpi=140, bbox_inches="tight")
+        fig.savefig(output_file, format="png", dpi=100, bbox_inches="tight")
         return output_file
     finally:
         plt.close(fig)

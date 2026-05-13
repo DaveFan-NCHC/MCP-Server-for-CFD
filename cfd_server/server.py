@@ -43,7 +43,7 @@ from cfd_server.solvers.neuralfoil import (
     extract_cp_distribution,
     run_neuralfoil,
 )
-from cfd_server.visualization.plotting import render_visualization
+from cfd_server.visualization.plotting import render_visualization, stitch_png_images
 from cfd_server.visualization.mesh import render_mesh_preview
 from cfd_server.core.storage import (
     geometry_metadata,
@@ -1214,7 +1214,8 @@ def visualize_cfd_results(
     image_bytes_list = [png_bytes]
     if plot_kind == "dashboard":
         try:
-            image_bytes_list.append(_mesh_preview_bytes_from_job(job))
+            mesh_png_bytes = _mesh_preview_bytes_from_job(job)
+            image_bytes_list = [stitch_png_images([png_bytes, mesh_png_bytes])]
         except Exception as e:
             return _visualization_response(
                 "Error: failed to render mesh preview for dashboard "

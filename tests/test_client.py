@@ -194,7 +194,7 @@ async def main() -> None:
                 print(json.dumps({"summary": d5["summary"], "images": len(d5["images"])}, indent=2))
                 if not d5["summary"]:
                     raise RuntimeError(f"No summary returned for {kind}: {r5}")
-                expected_images = 2 if kind == "dashboard" else 1
+                expected_images = 1
                 if len(d5["images"]) != expected_images:
                     raise RuntimeError(
                         f"Expected {expected_images} image(s) for {kind}: {d5}"

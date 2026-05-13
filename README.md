@@ -29,7 +29,7 @@
 | `polar`        | CL/CD vs α 雙軸極曲線（α∈[-10°, 20°]，31 點）     |
 | `drag_polar`   | CL vs CD 拖力極曲線                               |
 | `mesh`         | 網格預覽圖                                        |
-| `dashboard`    | CFD 4 合 1 儀表板，並額外回傳網格預覽圖            |
+| `dashboard`    | CFD 6 合 1 儀表板與網格預覽合成單張圖             |
 | `mach`         | 馬赫數分佈圖 (SU2)                                |
 | `pressure`     | 壓力分佈圖 (SU2)                                  |
 

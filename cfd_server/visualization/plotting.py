@@ -23,6 +23,56 @@ from .su2 import (
 )
 
 
+def stitch_png_images(
+    images: list[bytes],
+    *,
+    gap_px: int = 24,
+    max_width_px: int = 1400,
+    max_height_px: int = 1600,
+) -> bytes:
+    """Combine multiple PNG images into a single vertically stacked PNG."""
+    if not images:
+        raise ValueError("At least one image is required to stitch.")
+
+    decoded_images: list[np.ndarray] = []
+    for image_bytes in images:
+        image = np.asarray(plt.imread(io.BytesIO(image_bytes), format="png"), dtype=float)
+        if image.ndim != 3:
+            raise ValueError("Expected PNG image with color channels.")
+        if image.shape[2] == 3:
+            alpha = np.ones((image.shape[0], image.shape[1], 1), dtype=float)
+            image = np.concatenate((image, alpha), axis=2)
+        decoded_images.append(image)
+
+    max_width = max(image.shape[1] for image in decoded_images)
+    total_height = sum(image.shape[0] for image in decoded_images)
+    total_height += gap_px * (len(decoded_images) - 1)
+    canvas = np.ones((total_height, max_width, 4), dtype=float)
+
+    y_offset = 0
+    for image in decoded_images:
+        height, width = image.shape[:2]
+        x_offset = (max_width - width) // 2
+        canvas[y_offset : y_offset + height, x_offset : x_offset + width] = image
+        y_offset += height + gap_px
+
+    scale = min(
+        1.0,
+        max_width_px / canvas.shape[1],
+        max_height_px / canvas.shape[0],
+    )
+    if scale < 1.0:
+        target_height = max(1, int(round(canvas.shape[0] * scale)))
+        target_width = max(1, int(round(canvas.shape[1] * scale)))
+        y_idx = np.linspace(0, canvas.shape[0] - 1, target_height).astype(int)
+        x_idx = np.linspace(0, canvas.shape[1] - 1, target_width).astype(int)
+        canvas = canvas[np.ix_(y_idx, x_idx)]
+
+    buf = io.BytesIO()
+    plt.imsave(buf, canvas, format="png")
+    return buf.getvalue()
+
+
 def _plot_airfoil(ax, naca_code: str, aoa_deg: float = 0.0) -> None:
     af = asb.Airfoil(name=f"naca{naca_code}")
     coords = af.coordinates.copy()
@@ -322,7 +372,7 @@ def render_visualization(
         fig.tight_layout()
 
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=120, bbox_inches="tight")
+    fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
     plt.close(fig)
 
     summary_lines = [
