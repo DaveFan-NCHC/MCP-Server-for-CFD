@@ -29,7 +29,8 @@ dist/
 jobs/
 test_output.png
 test_output_*.png
-
+test_output.jpg
+test_output_*.jpg
 # Local Python version pinning helper
 .python-version
 

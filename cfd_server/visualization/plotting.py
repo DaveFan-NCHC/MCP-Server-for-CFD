@@ -73,6 +73,38 @@ def stitch_png_images(
     return buf.getvalue()
 
 
+def encode_image_bytes(
+    image_bytes: bytes,
+    *,
+    output_format: str,
+    input_format: str = "png",
+) -> tuple[bytes, str]:
+    """Convert image bytes to the requested output format."""
+    normalized = output_format.lower()
+    if normalized == "jpg":
+        normalized = "jpeg"
+    if normalized not in {"png", "jpeg"}:
+        raise ValueError(f"Unsupported image format: {output_format}")
+
+    if normalized == input_format.lower():
+        return image_bytes, f"image/{normalized}"
+
+    image = np.asarray(plt.imread(io.BytesIO(image_bytes), format=input_format), dtype=float)
+    if image.ndim != 3:
+        raise ValueError("Expected image with color channels.")
+    if normalized == "jpeg" and image.shape[2] == 4:
+        alpha = image[:, :, 3:4]
+        image = image[:, :, :3] * alpha + (1.0 - alpha)
+    elif image.shape[2] == 4 and normalized == "png":
+        pass
+    elif image.shape[2] == 1:
+        image = np.repeat(image, 3, axis=2)
+
+    buf = io.BytesIO()
+    plt.imsave(buf, image[:, :, :3] if normalized == "jpeg" else image, format=normalized)
+    return buf.getvalue(), f"image/{normalized}"
+
+
 def _plot_airfoil(ax, naca_code: str, aoa_deg: float = 0.0) -> None:
     af = asb.Airfoil(name=f"naca{naca_code}")
     coords = af.coordinates.copy()

@@ -201,13 +201,31 @@ async def main() -> None:
                     )
                 for index, img_item in enumerate(d5["images"]):
                     assert img_item["type"] == "image", d5
-                    assert img_item["mimeType"] == "image/png", d5
-                    png_bytes = base64.b64decode(img_item["data"])
+                    assert img_item["mimeType"] == "image/jpeg", d5
+                    image_bytes = base64.b64decode(img_item["data"])
                     suffix = "" if index == 0 else f"_{index + 1}"
-                    out_png = here / f"test_output_{kind}{suffix}.png"
-                    out_png.write_bytes(png_bytes)
-                    saved.append(out_png)
-                    print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
+                    out_image = here / f"test_output_{kind}{suffix}.jpg"
+                    out_image.write_bytes(image_bytes)
+                    saved.append(out_image)
+                    print(f"  → saved: {out_image.name} ({len(image_bytes)} bytes)")
+
+            print("\n[5b/5] visualize_cfd_results(plot_kind='summary', image_format='png')")
+            r5b = await session.call_tool(
+                "visualize_cfd_results",
+                {
+                    "job_id": d3["job_id"],
+                    "plot_kind": "summary",
+                    "image_format": "png",
+                },
+            )
+            d5b = _extract_json(r5b)
+            assert len(d5b["images"]) == 1, d5b
+            assert d5b["images"][0]["mimeType"] == "image/png", d5b
+            png_bytes = base64.b64decode(d5b["images"][0]["data"])
+            out_png = here / "test_output_summary_png.png"
+            out_png.write_bytes(png_bytes)
+            saved.append(out_png)
+            print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
 
             print("\n" + "=" * 60)
             print("ALL STEPS PASSED")

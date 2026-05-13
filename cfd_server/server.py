@@ -43,7 +43,11 @@ from cfd_server.solvers.neuralfoil import (
     extract_cp_distribution,
     run_neuralfoil,
 )
-from cfd_server.visualization.plotting import render_visualization, stitch_png_images
+from cfd_server.visualization.plotting import (
+    encode_image_bytes,
+    render_visualization,
+    stitch_png_images,
+)
 from cfd_server.visualization.mesh import render_mesh_preview
 from cfd_server.core.storage import (
     geometry_metadata,
@@ -163,10 +167,11 @@ def _image_payload(png_bytes: bytes, mime_type: str = "image/png") -> Visualizat
 def _visualization_response(
     summary: str,
     image_bytes_list: list[bytes] | None = None,
+    mime_type: str = "image/png",
 ) -> VisualizationResponse:
     return VisualizationResponse(
         summary=summary,
-        images=[_image_payload(png_bytes) for png_bytes in image_bytes_list or []],
+        images=[_image_payload(png_bytes, mime_type=mime_type) for png_bytes in image_bytes_list or []],
     )
 
 
@@ -1105,6 +1110,7 @@ def visualize_cfd_results(
     alpha_min: float = -10.0,
     alpha_max: float = 20.0,
     alpha_points: int = 31,
+    image_format: Literal["png", "jpeg"] = "jpeg",
 ) -> VisualizationResponse:
     """Render visualization for a CFD job.
 
@@ -1120,6 +1126,8 @@ def visualize_cfd_results(
         alpha_max: Polar sweep maximum angle in degrees. Used only by NeuralFoil
             `polar`, `drag_polar`, and `dashboard`.
         alpha_points: Number of NeuralFoil polar sweep samples.
+        image_format: Output image format. `jpeg` is smaller; `png` is sharper for
+            line art and labels.
     """
     valid_plot_kinds = {
         "dashboard",
@@ -1158,6 +1166,14 @@ def visualize_cfd_results(
     if validation_error:
         return _visualization_response(f"Error: {validation_error}")
 
+    image_format, validation_error = member(
+        image_format,
+        "image_format",
+        {"png", "jpeg"},
+    )
+    if validation_error:
+        return _visualization_response(f"Error: {validation_error}")
+
     if not str(job_id).strip():
         return _visualization_response(
             "Error: job_id is required. Pass the exact job_id returned by "
@@ -1185,6 +1201,11 @@ def visualize_cfd_results(
     if plot_kind == "mesh":
         try:
             mesh_png_bytes = _mesh_preview_bytes_from_job(job)
+            mesh_bytes, mime_type = encode_image_bytes(
+                mesh_png_bytes,
+                output_format=image_format,
+                input_format="png",
+            )
         except Exception as e:
             return _visualization_response(
                 f"Error: failed to render mesh preview for job {resolved_job_id}: {e}"
@@ -1194,7 +1215,8 @@ def visualize_cfd_results(
                 f"Successfully generated 'mesh' plot for job {resolved_job_id} "
                 f"(NACA{job['naca_code']})."
             ),
-            [mesh_png_bytes],
+            [mesh_bytes],
+            mime_type=mime_type,
         )
 
     try:
@@ -1212,6 +1234,7 @@ def visualize_cfd_results(
         )
 
     image_bytes_list = [png_bytes]
+    mime_type = "image/png"
     if plot_kind == "dashboard":
         try:
             mesh_png_bytes = _mesh_preview_bytes_from_job(job)
@@ -1221,7 +1244,20 @@ def visualize_cfd_results(
                 "Error: failed to render mesh preview for dashboard "
                 f"for job {resolved_job_id}: {e}"
             )
-    return _visualization_response(summary, image_bytes_list)
+    try:
+        encoded_images: list[bytes] = []
+        for image_bytes in image_bytes_list:
+            encoded, mime_type = encode_image_bytes(
+                image_bytes,
+                output_format=image_format,
+                input_format="png",
+            )
+            encoded_images.append(encoded)
+    except Exception as e:
+        return _visualization_response(
+            f"Error: failed to encode {image_format} output for job {resolved_job_id}: {e}"
+        )
+    return _visualization_response(summary, encoded_images, mime_type=mime_type)
 
 
 if __name__ == "__main__":
