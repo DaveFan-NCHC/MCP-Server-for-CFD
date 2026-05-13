@@ -12,13 +12,15 @@ Tools:
 
 from __future__ import annotations
 
+import base64
 import uuid
 from pathlib import Path
 from typing import Literal
 
 import aerosandbox as asb
+from pydantic import BaseModel
 
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp import FastMCP
 
 from cfd_server.core.config import (
     AIR_KINEMATIC_VISCOSITY,
@@ -66,6 +68,17 @@ from cfd_server.core.validation import (
 )
 
 mcp = FastMCP("cfd-server", host="0.0.0.0", port=8765)
+
+
+class VisualizationImage(BaseModel):
+    type: Literal["image"] = "image"
+    data: str
+    mimeType: str
+
+
+class VisualizationResponse(BaseModel):
+    summary: str
+    images: list[VisualizationImage]
 
 
 def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> dict:
@@ -138,6 +151,23 @@ def _mesh_preview_bytes_from_job(job: dict) -> bytes:
         mesh_format=mesh_format,
     )
     return output_path.read_bytes()
+
+
+def _image_payload(png_bytes: bytes, mime_type: str = "image/png") -> VisualizationImage:
+    return VisualizationImage(
+        data=base64.b64encode(png_bytes).decode("ascii"),
+        mimeType=mime_type,
+    )
+
+
+def _visualization_response(
+    summary: str,
+    image_bytes_list: list[bytes] | None = None,
+) -> VisualizationResponse:
+    return VisualizationResponse(
+        summary=summary,
+        images=[_image_payload(png_bytes) for png_bytes in image_bytes_list or []],
+    )
 
 
 @mcp.tool()
@@ -1075,7 +1105,7 @@ def visualize_cfd_results(
     alpha_min: float = -10.0,
     alpha_max: float = 20.0,
     alpha_points: int = 31,
-) -> list:
+) -> VisualizationResponse:
     """Render visualization for a CFD job.
 
     Args:
@@ -1104,18 +1134,20 @@ def visualize_cfd_results(
     }
     if plot_kind not in valid_plot_kinds:
         allowed = ", ".join(sorted(valid_plot_kinds))
-        return [f"Error: plot_kind must be one of: {allowed}."]
+        return _visualization_response(
+            f"Error: plot_kind must be one of: {allowed}.",
+        )
 
     alpha_min, validation_error = finite_float(alpha_min, "alpha_min")
     if validation_error:
-        return [f"Error: {validation_error}"]
+        return _visualization_response(f"Error: {validation_error}")
 
     alpha_max, validation_error = finite_float(alpha_max, "alpha_max")
     if validation_error:
-        return [f"Error: {validation_error}"]
+        return _visualization_response(f"Error: {validation_error}")
 
     if alpha_max <= alpha_min:
-        return ["Error: alpha_max must be greater than alpha_min."]
+        return _visualization_response("Error: alpha_max must be greater than alpha_min.")
 
     alpha_points, validation_error = int_in_range(
         alpha_points,
@@ -1124,44 +1156,46 @@ def visualize_cfd_results(
         max_value=361,
     )
     if validation_error:
-        return [f"Error: {validation_error}"]
+        return _visualization_response(f"Error: {validation_error}")
 
     if not str(job_id).strip():
-        return [
+        return _visualization_response(
             "Error: job_id is required. Pass the exact job_id returned by "
             "run_cfd_solver or run_airfoil_workflow."
-        ]
+        )
 
     resolved_job_id, job = resolve_job(job_id)
     if resolved_job_id is None or job is None:
-        return [f"Error: job not found: {job_id}."]
+        return _visualization_response(f"Error: job not found: {job_id}.")
 
     if job.get("solver_backend") == "su2" and plot_kind in {"polar", "drag_polar"}:
-        return [
+        return _visualization_response(
             "Error: SU2 visualization does not run polar sweeps yet. "
             "Use plot_kind='cp', 'field', 'mach', 'pressure', 'mesh', 'dashboard', "
             "or 'summary'."
-        ]
+        )
 
     if job.get("solver_backend") != "su2" and plot_kind in {"field", "mach", "pressure"}:
-        return [
+        return _visualization_response(
             "Error: field, mach, and pressure plots require SU2 volume output. "
             "Use plot_kind='cp', 'polar', 'drag_polar', 'mesh', 'dashboard', "
             "or 'summary' for NeuralFoil jobs."
-        ]
+        )
 
     if plot_kind == "mesh":
         try:
             mesh_png_bytes = _mesh_preview_bytes_from_job(job)
         except Exception as e:
-            return [f"Error: failed to render mesh preview for job {resolved_job_id}: {e}"]
-        return [
+            return _visualization_response(
+                f"Error: failed to render mesh preview for job {resolved_job_id}: {e}"
+            )
+        return _visualization_response(
             (
                 f"Successfully generated 'mesh' plot for job {resolved_job_id} "
                 f"(NACA{job['naca_code']})."
             ),
-            Image(data=mesh_png_bytes, format="png"),
-        ]
+            [mesh_png_bytes],
+        )
 
     try:
         summary, png_bytes = render_visualization(
@@ -1173,18 +1207,20 @@ def visualize_cfd_results(
             alpha_points=alpha_points,
         )
     except Exception as e:
-        return [f"Error: failed to render plot for job {resolved_job_id}: {e}"]
+        return _visualization_response(
+            f"Error: failed to render plot for job {resolved_job_id}: {e}"
+        )
 
-    images = [summary, Image(data=png_bytes, format="png")]
+    image_bytes_list = [png_bytes]
     if plot_kind == "dashboard":
         try:
-            images.append(Image(data=_mesh_preview_bytes_from_job(job), format="png"))
+            image_bytes_list.append(_mesh_preview_bytes_from_job(job))
         except Exception as e:
-            return [
+            return _visualization_response(
                 "Error: failed to render mesh preview for dashboard "
                 f"for job {resolved_job_id}: {e}"
-            ]
-    return images
+            )
+    return _visualization_response(summary, image_bytes_list)
 
 
 if __name__ == "__main__":

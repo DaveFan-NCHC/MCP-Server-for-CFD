@@ -18,7 +18,7 @@
 | 2 | `generate_2d_mesh`            | 生成 C-mesh（支援 SU2 格式，使用 Gmsh），並輸出網格預覽 PNG |
 | 3 | `run_cfd_solver`              | 執行求解器（支援 NeuralFoil 或 SU2），回傳 job_id       |
 | 4 | `check_solver_results`        | 查詢 CL / CD / CM / Cpmin / 轉捩點                     |
-| 5 | `visualize_cfd_results`       | 回傳文字摘要與視覺化圖片：summary / cp / polar / drag_polar / mesh / dashboard / mach / pressure |
+| 5 | `visualize_cfd_results`       | 回傳結構化 `summary` + `images[]`：summary / cp / polar / drag_polar / mesh / dashboard / mach / pressure |
 
 ### 視覺化模式
 

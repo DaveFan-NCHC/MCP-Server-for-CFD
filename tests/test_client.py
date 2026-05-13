@@ -190,23 +190,19 @@ async def main() -> None:
                         "alpha_points": 27,
                     },
                 )
-                img_blocks = [
-                    b for b in r5.content if getattr(b, "type", None) == "image"
-                ]
-                text_blocks = [
-                    b for b in r5.content if getattr(b, "type", None) == "text"
-                ]
-                if not img_blocks:
-                    raise RuntimeError(f"No image returned for {kind}: {r5}")
-                if len(text_blocks) != 1:
-                    raise RuntimeError(f"Expected one summary text for {kind}: {r5}")
+                d5 = _extract_json(r5)
+                print(json.dumps({"summary": d5["summary"], "images": len(d5["images"])}, indent=2))
+                if not d5["summary"]:
+                    raise RuntimeError(f"No summary returned for {kind}: {r5}")
                 expected_images = 2 if kind == "dashboard" else 1
-                if len(img_blocks) != expected_images:
+                if len(d5["images"]) != expected_images:
                     raise RuntimeError(
-                        f"Expected {expected_images} image(s) for {kind}: {r5}"
+                        f"Expected {expected_images} image(s) for {kind}: {d5}"
                     )
-                for index, img_block in enumerate(img_blocks):
-                    png_bytes = base64.b64decode(img_block.data)
+                for index, img_item in enumerate(d5["images"]):
+                    assert img_item["type"] == "image", d5
+                    assert img_item["mimeType"] == "image/png", d5
+                    png_bytes = base64.b64decode(img_item["data"])
                     suffix = "" if index == 0 else f"_{index + 1}"
                     out_png = here / f"test_output_{kind}{suffix}.png"
                     out_png.write_bytes(png_bytes)
