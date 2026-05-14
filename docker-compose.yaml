@@ -2,7 +2,7 @@ services:
   cfd-server:
     build:
       context: .
-    image: cfd-server:su2-local
+    image: cfd-server:http
     container_name: cfd-server
     ports:
       - "8765:8765"
