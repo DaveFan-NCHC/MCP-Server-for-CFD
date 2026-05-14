@@ -75,8 +75,8 @@ uv sync
 # 啟動 server (stdio 模式)
 uv run python -m cfd_server
 
-# 執行 stdio MCP 整合測試
-uv run python tests/test_client.py
+# 執行 pytest
+uv run --group dev pytest
 ```
 
 ### Docker 部署
