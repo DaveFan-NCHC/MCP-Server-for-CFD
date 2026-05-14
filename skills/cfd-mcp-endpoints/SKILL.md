@@ -9,6 +9,9 @@ Use the exact ids and file paths returned by earlier API responses. Do not inven
 
 Prefer `run_airfoil_workflow` for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
 
+Base URL: `http://cfd-server:8765`
+If failing, ask the user to check real url in your environment.
+
 ## Endpoint Order
 
 Use one of these flows:
