@@ -9,12 +9,6 @@ Use the exact ids and file paths returned by earlier tools. Do not invent filena
 
 Prefer `run_airfoil_workflow` for end-to-end runs. Use the step-by-step tools only when the user explicitly wants control over geometry, mesh, or solver settings.
 
-## Startup
-
-- `uv run python -m cfd_server` starts the server in `streamable-http` mode.
-- `uv run python -m cfd_server stdio` starts the server in `stdio` mode.
-- The artifact download endpoint `GET /artifacts/{artifact_id}` is only useful when the server is running over HTTP.
-
 ## Tool Order
 
 Use one of these flows:
