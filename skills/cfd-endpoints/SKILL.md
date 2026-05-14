@@ -1,5 +1,5 @@
 ---
-name: cfd-http-endpoints
+name: cfd-endpoints
 description: Use the current `cfd-server` HTTP endpoints and artifact download endpoint correctly. Trigger this skill when an agent needs to run CFD analysis in this repo, choose between the step-by-step API calls and `run_airfoil_workflow`, call `visualize_cfd_results`, consume artifact metadata, or download visualization files without guessing `job_id`, `geometry_file`, `mesh_file`, or response shapes.
 ---
 
