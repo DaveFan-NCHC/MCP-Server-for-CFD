@@ -1,34 +1,34 @@
 ---
-name: cfd-mcp-endpoints
-description: Use the current `mcp-server-for-cfd` MCP tools and artifact download endpoint correctly. Trigger this skill when an agent needs to run CFD analysis in this repo, choose between the step-by-step tools and `run_airfoil_workflow`, call `visualize_cfd_results`, consume artifact metadata, or download visualization files without guessing `job_id`, `geometry_file`, `mesh_file`, or response shapes.
+name: cfd-http-endpoints
+description: Use the current `cfd-server` HTTP endpoints and artifact download endpoint correctly. Trigger this skill when an agent needs to run CFD analysis in this repo, choose between the step-by-step API calls and `run_airfoil_workflow`, call `visualize_cfd_results`, consume artifact metadata, or download visualization files without guessing `job_id`, `geometry_file`, `mesh_file`, or response shapes.
 ---
 
-# CFD MCP Endpoints
+# CFD HTTP Endpoints
 
-Use the exact ids and file paths returned by earlier tools. Do not invent filenames. The server keeps intermediate files under `jobs/` and expects later calls to reuse returned values exactly.
+Use the exact ids and file paths returned by earlier API responses. Do not invent filenames. The server keeps intermediate files under `jobs/` and expects later calls to reuse returned values exactly.
 
-Prefer `run_airfoil_workflow` for end-to-end runs. Use the step-by-step tools only when the user explicitly wants control over geometry, mesh, or solver settings.
+Prefer `run_airfoil_workflow` for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
 
-## Tool Order
+## Endpoint Order
 
 Use one of these flows:
 
 1. Atomic workflow:
-   - `run_airfoil_workflow`
-   - `visualize_cfd_results`
+   - `POST /api/workflow/airfoil`
+   - `POST /api/visualizations`
    - optional HTTP `GET /artifacts/{artifact_id}`
 
 2. Manual workflow:
-   - `generate_airfoil_geometry`
-   - `generate_2d_mesh`
-   - `run_cfd_solver`
-   - `check_solver_results`
-   - `visualize_cfd_results`
+   - `POST /api/geometry/airfoil`
+   - `POST /api/meshes/2d`
+   - `POST /api/solver/run`
+   - `GET /api/solver/results/{job_id}`
+   - `POST /api/visualizations`
    - optional HTTP `GET /artifacts/{artifact_id}`
 
-## Tool Contracts
+## Endpoint Contracts
 
-### `generate_airfoil_geometry`
+### `POST /api/geometry/airfoil`
 
 Inputs:
 - `naca_code`
@@ -41,9 +41,9 @@ Success output includes:
 - `file_path`
 - `naca_code`
 
-Pass `file_path` directly into `generate_2d_mesh.geometry_file`.
+Pass `file_path` directly into `/api/meshes/2d.geometry_file`.
 
-### `generate_2d_mesh`
+### `POST /api/meshes/2d`
 
 Inputs:
 - required `geometry_file`
@@ -58,9 +58,9 @@ Success output includes:
 - `mesh_image_file`
 - `mesh_format`
 
-Pass `mesh_file` directly into `run_cfd_solver.mesh_file`.
+Pass `mesh_file` directly into `POST /api/solver/run`.
 
-### `run_cfd_solver`
+### `POST /api/solver/run`
 
 Inputs:
 - required `mesh_file`
@@ -77,16 +77,16 @@ Success output includes:
 - `job_id`
 - solver result fields such as `cl`, `cd`, `cm`
 
-Pass `job_id` directly into `check_solver_results` or `visualize_cfd_results`.
+Pass `job_id` directly into `GET /api/solver/results/{job_id}` or `POST /api/visualizations`.
 
-### `check_solver_results`
+### `GET /api/solver/results/{job_id}`
 
 Input:
 - required `job_id`
 
 Use it to re-read coefficients and solver status. Do not call it without an exact `job_id`.
 
-### `visualize_cfd_results`
+### `POST /api/visualizations`
 
 Input:
 - required `job_id`
@@ -127,14 +127,14 @@ Success output shape:
 ```
 
 Important behavior:
-- This tool is metadata-only. It does not return inline image bytes.
+- This endpoint is metadata-only. It does not return inline image bytes.
 - `dashboard` returns one stitched image that already includes the mesh preview.
 - `mesh` returns a standalone mesh preview artifact.
 - `image_format` defaults to `jpeg`.
 
-### `run_airfoil_workflow`
+### `POST /api/workflow/airfoil`
 
-Use this when the user wants the whole sequence in one tool call.
+Use this when the user wants the whole sequence in one API call.
 
 Success output includes:
 - `job_id`
@@ -142,7 +142,7 @@ Success output includes:
 - `mesh_file`
 - nested `geometry`, `mesh`, and `solver` payloads
 
-After success, call `visualize_cfd_results` with the returned `job_id`.
+After success, call `POST /api/visualizations` with the returned `job_id`.
 
 ## HTTP Download Endpoint
 
@@ -155,13 +155,11 @@ GET /artifacts/{artifact_id}
 Behavior:
 - returns the binary image file with `Content-Type` and `Content-Disposition`
 - should be consumed by the frontend or another non-LLM file transfer path
-- use `artifact.download_url` from `visualize_cfd_results`
-
-If only `stdio` transport is available, use `artifact.file_path` locally instead of `download_url`.
+- use `artifact.download_url` from `POST /api/visualizations`
 
 ## Minimal Example
 
-1. Call `run_airfoil_workflow`:
+1. Call `POST /api/workflow/airfoil`:
 
 ```json
 {
@@ -174,7 +172,7 @@ If only `stdio` transport is available, use `artifact.file_path` locally instead
 
 2. Read `job_id` from the success response.
 
-3. Call `visualize_cfd_results`:
+3. Call `POST /api/visualizations`:
 
 ```json
 {
@@ -191,8 +189,7 @@ If only `stdio` transport is available, use `artifact.file_path` locally instead
 - Do not guess `geometry_file`, `mesh_file`, or `job_id`.
 - Do not ask `visualize_cfd_results` for SU2 polar plots.
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
-- Do not expect inline image data from `visualize_cfd_results`.
-- Do not assume `/artifacts/{artifact_id}` is available when the server only runs in `stdio`.
+- Do not expect inline image data from `POST /api/visualizations`.
 
 ## Validation
 

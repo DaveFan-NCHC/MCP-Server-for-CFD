@@ -121,7 +121,7 @@ def visualize_cfd_results(
     """Render visualization metadata for a CFD job.
 
     The actual image artifact is written to disk and exposed through a download URL.
-    The tool response stays text-only so large image payloads do not enter model context.
+    The JSON response stays small so large image payloads do not enter the API body.
     """
     if plot_kind not in VALID_PLOT_KINDS:
         allowed = ", ".join(sorted(VALID_PLOT_KINDS))

@@ -3,15 +3,21 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def test_tools_are_registered(workflow_results: dict) -> None:
-    assert workflow_results["tool_names"] == [
-        "generate_airfoil_geometry",
-        "generate_2d_mesh",
-        "run_cfd_solver",
-        "check_solver_results",
-        "run_airfoil_workflow",
-        "visualize_cfd_results",
-    ]
+def test_api_routes_are_registered(api_client) -> None:
+    response = api_client.get("/openapi.json")
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+
+    assert {
+        "/",
+        "/healthz",
+        "/api/geometry/airfoil",
+        "/api/meshes/2d",
+        "/api/solver/run",
+        "/api/solver/results/{job_id}",
+        "/api/workflow/airfoil",
+        "/api/visualizations",
+    }.issubset(paths)
 
 
 def test_geometry_generation_and_validation(workflow_results: dict) -> None:
