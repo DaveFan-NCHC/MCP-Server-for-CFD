@@ -18,7 +18,7 @@
 | 2 | `generate_2d_mesh`            | 生成 C-mesh（支援 SU2 格式，使用 Gmsh），並輸出網格預覽 PNG |
 | 3 | `run_cfd_solver`              | 執行求解器（支援 NeuralFoil 或 SU2），回傳 job_id       |
 | 4 | `check_solver_results`        | 查詢 CL / CD / CM / Cpmin / 轉捩點                     |
-| 5 | `visualize_cfd_results`       | 回傳結構化 `summary` + `images[]`，支援 `image_format=png|jpeg`（預設 `jpeg`） |
+| 5 | `visualize_cfd_results`       | 回傳結構化 `summary` + `artifact` metadata，實際圖檔透過下載 endpoint 取得 |
 
 ### 視覺化模式
 
@@ -37,16 +37,26 @@
 
 ```json
 {
+  "status": "success",
   "summary": "...",
-  "images": [
-    {
-      "type": "image",
-      "data": "...",
-      "mimeType": "image/jpeg"
-    }
-  ]
+  "artifact": {
+    "artifact_id": "vis_abc123",
+    "filename": "dashboard_vis_abc123.jpg",
+    "mimeType": "image/jpeg",
+    "download_url": "/artifacts/vis_abc123",
+    "file_path": "/abs/path/to/jobs/job_xxx/artifacts/dashboard_vis_abc123.jpg",
+    "size_bytes": 170868
+  }
 }
 ```
+
+下載圖檔時直接請求：
+
+```text
+GET /artifacts/{artifact_id}
+```
+
+這樣前端可直接下載或轉傳圖檔，圖片 bytes 不會進到模型上下文。
 
 ---
 
@@ -63,7 +73,7 @@
 uv sync
 
 # 啟動 server (stdio 模式)
-uv run python -m cfd_server.server
+uv run python -m cfd_server
 
 # 執行 stdio MCP 整合測試
 uv run python tests/test_client.py
@@ -153,11 +163,18 @@ run_airfoil_workflow(
 ```
 mcp-server-for-cfd/
 ├── cfd_server/
-│   ├── server.py            # MCP server 主程式
+│   ├── __main__.py          # 啟動入口
+│   ├── app/
+│   │   ├── interfaces/
+│   │   │   ├── http/        # artifact download routes
+│   │   │   └── mcp/         # MCP transport / tool registration
+│   │   └── services/        # workflow / visualization service layer
+│   ├── server.py            # 相容 wrapper
 │   ├── core/                # 核心邏輯 (配置, 儲存, 驗證)
 │   ├── mesh/                 # 網格生成 (Gmsh)
 │   ├── solvers/              # 求解器介面 (NeuralFoil, SU2)
-│   └── visualization/        # 視覺化工具 (Plotting)
+│   ├── visualization/        # 視覺化工具 (Plotting)
+│   └── models/               # MCP/HTTP 共用 schema
 ├── tests/                   # 測試案例
 ├── pyproject.toml           # 依賴宣告
 ├── Dockerfile               # Docker 構建文件

@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from starlette.testclient import TestClient
 
 
 def _extract_json(result) -> dict:
@@ -21,11 +23,19 @@ def _extract_json(result) -> dict:
 async def main() -> None:
     here = Path(__file__).resolve().parent
     repo_root = here.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    from cfd_server.app.interfaces.mcp.server import mcp
+
     params = StdioServerParameters(
         command="uv",
-        args=["run", "python", "-m", "cfd_server.server", "stdio"],
+        args=["run", "python", "-m", "cfd_server", "stdio"],
         cwd=str(repo_root),
     )
+
+    saved: list[Path] = []
+    download_checks: list[dict] = []
 
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
@@ -175,9 +185,6 @@ async def main() -> None:
             assert d4["is_converged"], d4
 
             # Step 5: Visualize — try every plot_kind
-            import base64
-
-            saved = []
             for kind in ["summary", "cp", "polar", "drag_polar", "mesh", "dashboard"]:
                 print(f"\n[5/5] visualize_cfd_results(plot_kind='{kind}')")
                 r5 = await session.call_tool(
@@ -191,23 +198,30 @@ async def main() -> None:
                     },
                 )
                 d5 = _extract_json(r5)
-                print(json.dumps({"summary": d5["summary"], "images": len(d5["images"])}, indent=2))
+                print(
+                    json.dumps(
+                        {
+                            "status": d5["status"],
+                            "summary": d5["summary"],
+                            "artifact": d5["artifact"]["filename"] if d5["artifact"] else None,
+                        },
+                        indent=2,
+                    )
+                )
+                assert d5["status"] == "success", d5
                 if not d5["summary"]:
                     raise RuntimeError(f"No summary returned for {kind}: {r5}")
-                expected_images = 1
-                if len(d5["images"]) != expected_images:
-                    raise RuntimeError(
-                        f"Expected {expected_images} image(s) for {kind}: {d5}"
-                    )
-                for index, img_item in enumerate(d5["images"]):
-                    assert img_item["type"] == "image", d5
-                    assert img_item["mimeType"] == "image/jpeg", d5
-                    image_bytes = base64.b64decode(img_item["data"])
-                    suffix = "" if index == 0 else f"_{index + 1}"
-                    out_image = here / f"test_output_{kind}{suffix}.jpg"
-                    out_image.write_bytes(image_bytes)
-                    saved.append(out_image)
-                    print(f"  → saved: {out_image.name} ({len(image_bytes)} bytes)")
+                artifact = d5["artifact"]
+                assert artifact is not None, d5
+                assert artifact["mimeType"] == "image/jpeg", d5
+                artifact_path = Path(artifact["file_path"])
+                assert artifact_path.is_file(), d5
+                saved.append(artifact_path)
+                download_checks.append(artifact)
+                print(
+                    f"  → artifact: {artifact['filename']} "
+                    f"({artifact['size_bytes']} bytes)"
+                )
 
             print("\n[5b/5] visualize_cfd_results(plot_kind='summary', image_format='png')")
             r5b = await session.call_tool(
@@ -219,23 +233,38 @@ async def main() -> None:
                 },
             )
             d5b = _extract_json(r5b)
-            assert len(d5b["images"]) == 1, d5b
-            assert d5b["images"][0]["mimeType"] == "image/png", d5b
-            png_bytes = base64.b64decode(d5b["images"][0]["data"])
-            out_png = here / "test_output_summary_png.png"
-            out_png.write_bytes(png_bytes)
-            saved.append(out_png)
-            print(f"  → saved: {out_png.name} ({len(png_bytes)} bytes)")
+            assert d5b["status"] == "success", d5b
+            assert d5b["artifact"] is not None, d5b
+            assert d5b["artifact"]["mimeType"] == "image/png", d5b
+            png_path = Path(d5b["artifact"]["file_path"])
+            assert png_path.is_file(), d5b
+            saved.append(png_path)
+            download_checks.append(d5b["artifact"])
+            print(
+                f"  → artifact: {d5b['artifact']['filename']} "
+                f"({d5b['artifact']['size_bytes']} bytes)"
+            )
 
-            print("\n" + "=" * 60)
-            print("ALL STEPS PASSED")
-            print(f"  CL = {d4['cl']:.4f}")
-            print(f"  CD = {d4['cd']:.4f}")
-            print(f"  CM = {d4['cm']:.4f}")
-            print("  Images:")
-            for p in saved:
-                print(f"    - {p}")
-            print("=" * 60)
+    print("\n[6/6] artifact download endpoint")
+    app = mcp.streamable_http_app()
+    with TestClient(app) as client:
+        for artifact in download_checks[-2:]:
+            response = client.get(artifact["download_url"])
+            assert response.status_code == 200, artifact
+            assert response.headers["content-type"].startswith(artifact["mimeType"]), artifact
+            assert artifact["filename"] in response.headers.get("content-disposition", ""), artifact
+            assert response.content == Path(artifact["file_path"]).read_bytes(), artifact
+            print(f"  → downloaded: {artifact['filename']} ({len(response.content)} bytes)")
+
+    print("\n" + "=" * 60)
+    print("ALL STEPS PASSED")
+    print(f"  CL = {d4['cl']:.4f}")
+    print(f"  CD = {d4['cd']:.4f}")
+    print(f"  CM = {d4['cm']:.4f}")
+    print("  Artifacts:")
+    for p in saved:
+        print(f"    - {p}")
+    print("=" * 60)
 
 
 if __name__ == "__main__":
