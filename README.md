@@ -50,13 +50,23 @@
 }
 ```
 
+常見呼叫範例：
+
+```json
+{
+  "job_id": "06936164e5a7",
+  "plot_kind": "dashboard",
+  "image_format": "jpeg"
+}
+```
+
 下載圖檔時直接請求：
 
 ```text
 GET /artifacts/{artifact_id}
 ```
 
-這樣前端可直接下載或轉傳圖檔，圖片 bytes 不會進到模型上下文。
+這樣前端可直接下載或轉傳圖檔，圖片 bytes 不會進到模型上下文。`/artifacts/{artifact_id}` 需要 server 以 `streamable-http` transport 啟動；`stdio` 模式下則只會取得 artifact metadata 與本機 `file_path`。
 
 ---
 
@@ -72,8 +82,11 @@ GET /artifacts/{artifact_id}
 # 安裝依賴
 uv sync
 
-# 啟動 server (stdio 模式)
+# 啟動 server (streamable-http，預設)
 uv run python -m cfd_server
+
+# 啟動 server (stdio 模式)
+uv run python -m cfd_server stdio
 
 # 執行 pytest
 uv run --group dev pytest
@@ -155,6 +168,26 @@ run_airfoil_workflow(
     angle_of_attack=5.0,
 )
 ```
+
+### 視覺化 artifact 流程
+
+建議前端或 agent 採用這個順序：
+
+1. 呼叫 `run_cfd_solver` 或 `run_airfoil_workflow` 取得 `job_id`
+2. 呼叫 `visualize_cfd_results` 取得 `artifact_id`、`download_url`、`file_path`
+3. 前端以 `GET /artifacts/{artifact_id}` 下載圖片，或直接使用 `file_path`
+
+這個設計的目的，是讓大圖檔走 artifact side channel，而不是直接進 MCP tool response。
+
+### 測試
+
+目前測試已改成 `pytest` 結構：
+
+- `tests/conftest.py`: 共用 stdio workflow fixture 與 artifact download client
+- `tests/test_stdio_workflow.py`: 幾何、網格、求解、結果查詢
+- `tests/test_visualization_artifacts.py`: 視覺化 artifact metadata 與落地檔案
+- `tests/test_artifact_download.py`: artifact HTTP download endpoint
+- `tests/test_su2_config.py`: SU2 config 單元測試
 
 ---
 
