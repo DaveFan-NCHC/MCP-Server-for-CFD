@@ -7,7 +7,7 @@ description: Use the current `cfd-server` HTTP endpoints and artifact download e
 
 Use the exact ids and file paths returned by earlier API responses. Do not invent filenames. The server keeps intermediate files under `jobs/` and expects later calls to reuse returned values exactly.
 
-Prefer `run_airfoil_workflow` for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
+Prefer `POST /api/workflow/airfoil` (`run_airfoil_workflow`) for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
 
 Base URL: `http://cfd-server:8765`
 If failing, ask the user to check real url in your environment.
@@ -19,15 +19,15 @@ Use one of these flows:
 1. Atomic workflow:
    - `POST /api/workflow/airfoil`
    - `POST /api/visualizations`
-   - optional HTTP `GET /artifacts/{artifact_id}`
+   - HTTP `GET /artifacts/{artifact_id}` when the user needs the image file
 
 2. Manual workflow:
    - `POST /api/geometry/airfoil`
    - `POST /api/meshes/2d`
    - `POST /api/solver/run`
-   - `GET /api/solver/results/{job_id}`
+   - optional `GET /api/solver/results/{job_id}` to re-read coefficients or verify solver status
    - `POST /api/visualizations`
-   - optional HTTP `GET /artifacts/{artifact_id}`
+   - HTTP `GET /artifacts/{artifact_id}` when the user needs the image file
 
 ## Endpoint Contracts
 
@@ -157,8 +157,8 @@ GET /artifacts/{artifact_id}
 
 Behavior:
 - returns the binary image file with `Content-Type` and `Content-Disposition`
-- should be consumed by the frontend or another non-LLM file transfer path
 - use `artifact.download_url` from `POST /api/visualizations`
+- When the user asks for a visualization image file, do not return `/artifacts/{artifact_id}` or `artifact.file_path` directly to the user because the CFD server and its filesystem are usually not visible to them. Download `artifact.download_url` first, then send the downloaded image file through an available file-transfer method in the environment.
 
 ## Minimal Example
 
@@ -185,7 +185,7 @@ Behavior:
 }
 ```
 
-4. Read `artifact.download_url` or `artifact.file_path`.
+4. If the user needs the image file, download `artifact.download_url` and send the downloaded image through an available file-transfer method. Treat `artifact.file_path` as a server-side path, not a user-visible link.
 
 ## Pitfalls
 
@@ -193,12 +193,4 @@ Behavior:
 - Do not ask `visualize_cfd_results` for SU2 polar plots.
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
 - Do not expect inline image data from `POST /api/visualizations`.
-
-## Validation
-
-When modifying endpoint behavior in this repo, run:
-
-```bash
-uv run python -m compileall cfd_server tests
-uv run --group dev pytest
-```
+- Do not give `/artifacts/{artifact_id}` directly to the user when they ask for a visualization image file; download the artifact and transmit the image file instead.
