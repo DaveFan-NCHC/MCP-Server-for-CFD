@@ -1,6 +1,6 @@
 ---
 name: cfd-endpoints
-description: Use the current `cfd-server` HTTP endpoints and artifact download flow correctly. Trigger this skill when an agent needs to run CFD analysis.
+description: Use the current `cfd-server` HTTP endpoints and artifact preview/download flow correctly. Trigger this skill when an agent needs to run CFD analysis.
 ---
 
 # CFD HTTP Endpoints
@@ -19,7 +19,8 @@ Use one of these flows:
 1. Atomic workflow:
    - `POST /api/workflow/airfoil`
    - `POST /api/visualizations`
-   - HTTP `GET /artifacts/{artifact_id}` when the user needs the image file
+   - HTTP `GET /artifacts/{artifact_id}` to preview the image inline
+   - HTTP `GET /artifacts/{artifact_id}/download` when the user needs a downloaded file
 
 2. Manual workflow:
    - `POST /api/geometry/airfoil`
@@ -27,7 +28,8 @@ Use one of these flows:
    - `POST /api/solver/run`
    - optional `GET /api/solver/results/{job_id}` to re-read coefficients or verify solver status
    - `POST /api/visualizations`
-   - HTTP `GET /artifacts/{artifact_id}` when the user needs the image file
+   - HTTP `GET /artifacts/{artifact_id}` to preview the image inline
+   - HTTP `GET /artifacts/{artifact_id}/download` when the user needs a downloaded file
 
 ## Endpoint Contracts
 
@@ -122,7 +124,8 @@ Success output shape:
     "artifact_id": "vis_xxx",
     "filename": "dashboard_vis_xxx.jpg",
     "mimeType": "image/jpeg",
-    "download_url": "/artifacts/vis_xxx",
+    "preview_url": "/artifacts/vis_xxx",
+    "download_url": "/artifacts/vis_xxx/download",
     "file_path": "/abs/path/to/jobs/job_xxx/artifacts/dashboard_vis_xxx.jpg",
     "size_bytes": 170868
   }
@@ -147,18 +150,30 @@ Success output includes:
 
 After success, call `POST /api/visualizations` with the returned `job_id`.
 
-## HTTP Download Endpoint
+## HTTP Artifact Endpoints
 
-Use:
+Use the artifact URLs returned by `POST /api/visualizations`; do not construct file names or guess paths.
+
+Preview:
 
 ```text
 GET /artifacts/{artifact_id}
 ```
 
 Behavior:
-- returns the binary image file with `Content-Type` and `Content-Disposition`
-- use `artifact.download_url` from `POST /api/visualizations`
-- When the user asks for a visualization image file, do not return `/artifacts/{artifact_id}` or `artifact.file_path` directly to the user because the CFD server and its filesystem are usually not visible to them. Download `artifact.download_url` first, then send the downloaded image file through an available file-transfer method in the environment.
+- returns the binary image file with `Content-Disposition: inline`
+- use `artifact.preview_url` when the user wants to open or view the image in a browser
+
+Download:
+
+```text
+GET /artifacts/{artifact_id}/download
+```
+
+Behavior:
+- returns the binary image file with `Content-Disposition: attachment`
+- use `artifact.download_url` when the user asks for a downloadable image file
+- When the user asks for a visualization image file and cannot access the CFD server directly, download `artifact.download_url` first, then send the downloaded image file through an available file-transfer method in the environment. Treat `artifact.file_path` as a server-side path, not a user-visible link.
 
 ## Minimal Example
 
@@ -185,7 +200,7 @@ Behavior:
 }
 ```
 
-4. If the user needs the image file, download `artifact.download_url` and send the downloaded image through an available file-transfer method. Treat `artifact.file_path` as a server-side path, not a user-visible link.
+4. If the user can access the CFD server and wants browser viewing, provide `artifact.preview_url`. If the user needs a file, download `artifact.download_url` and send the downloaded image through an available file-transfer method. Treat `artifact.file_path` as a server-side path, not a user-visible link.
 
 ## Pitfalls
 
@@ -193,4 +208,5 @@ Behavior:
 - Do not ask `visualize_cfd_results` for SU2 polar plots.
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
 - Do not expect inline image data from `POST /api/visualizations`.
-- Do not give `/artifacts/{artifact_id}` directly to the user when they ask for a visualization image file; download the artifact and transmit the image file instead.
+- Do not use `artifact.preview_url` for forced downloads; use `artifact.download_url`.
+- Do not give `artifact.file_path` or `artifact.download_url` directly to the user unless they are working on the same filesystem as the server.

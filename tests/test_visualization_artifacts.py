@@ -13,7 +13,10 @@ def test_visualization_artifacts_are_persisted(workflow_results: dict) -> None:
         artifact = visualization["artifact"]
         assert artifact is not None, (plot_kind, visualization)
         assert artifact["mimeType"] == "image/jpeg", (plot_kind, artifact)
-        assert artifact["download_url"] == f"/artifacts/{artifact['artifact_id']}"
+        assert artifact["preview_url"] == f"/artifacts/{artifact['artifact_id']}"
+        assert artifact["download_url"] == (
+            f"/artifacts/{artifact['artifact_id']}/download"
+        )
         artifact_path = Path(artifact["file_path"])
         assert artifact_path.is_file(), (plot_kind, artifact)
         assert artifact_path.name == artifact["filename"], (plot_kind, artifact)

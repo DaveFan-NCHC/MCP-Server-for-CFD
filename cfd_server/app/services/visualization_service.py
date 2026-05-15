@@ -3,7 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from cfd_server.core.artifacts import artifact_download_url, create_artifact_record
+from cfd_server.core.artifacts import (
+    artifact_download_url,
+    artifact_preview_url,
+    create_artifact_record,
+)
 from cfd_server.core.storage import mesh_metadata, resolve_in_workspace, resolve_job
 from cfd_server.core.validation import finite_float, int_in_range, member
 from cfd_server.models.visualization import VisualizationArtifact, VisualizationResponse
@@ -93,6 +97,7 @@ def _success_response(summary: str, artifact) -> VisualizationResponse:
             artifact_id=artifact.artifact_id,
             filename=artifact.filename,
             mimeType=artifact.mime_type,
+            preview_url=artifact_preview_url(artifact.artifact_id),
             download_url=artifact_download_url(artifact.artifact_id),
             file_path=artifact.file_path,
             size_bytes=artifact.size_bytes,

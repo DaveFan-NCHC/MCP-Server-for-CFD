@@ -17,7 +17,8 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
 | `GET /api/solver/results/{job_id}` | 查詢 CL / CD / CM / Cpmin / 轉捩點 |
 | `POST /api/workflow/airfoil` | 一次完成 geometry -> mesh -> solver |
 | `POST /api/visualizations` | 生成視覺化 artifact metadata |
-| `GET /artifacts/{artifact_id}` | 下載視覺化圖檔 |
+| `GET /artifacts/{artifact_id}` | 在瀏覽器 inline 預覽視覺化圖檔 |
+| `GET /artifacts/{artifact_id}/download` | 下載視覺化圖檔 |
 
 ### 視覺化模式
 
@@ -42,14 +43,15 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
     "artifact_id": "vis_abc123",
     "filename": "dashboard_vis_abc123.jpg",
     "mimeType": "image/jpeg",
-    "download_url": "/artifacts/vis_abc123",
+    "preview_url": "/artifacts/vis_abc123",
+    "download_url": "/artifacts/vis_abc123/download",
     "file_path": "/abs/path/to/jobs/job_xxx/artifacts/dashboard_vis_abc123.jpg",
     "size_bytes": 170868
   }
 }
 ```
 
-圖檔不直接塞進 JSON body，而是落地成 artifact，再用 `GET /artifacts/{artifact_id}` 下載。
+圖檔不直接塞進 JSON body，而是落地成 artifact。用 `GET /artifacts/{artifact_id}` 在瀏覽器預覽，或用 `GET /artifacts/{artifact_id}/download` 下載。
 
 ## 快速開始
 

@@ -18,6 +18,7 @@ def test_api_routes_are_registered(api_client) -> None:
         "/api/workflow/airfoil",
         "/api/visualizations",
         "/artifacts/{artifact_id}",
+        "/artifacts/{artifact_id}/download",
     }.issubset(paths)
 
 

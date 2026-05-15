@@ -1,4 +1,4 @@
 interface:
   display_name: "CFD HTTP Endpoints"
-  short_description: "Use the CFD HTTP endpoints correctly."
-  default_prompt: "Use $cfd-http-endpoints to operate the cfd-server endpoints without guessing ids, paths, or response shapes."
+  short_description: "Use CFD endpoints and artifact URLs correctly."
+  default_prompt: "Use $cfd-endpoints to operate the cfd-server endpoints without guessing ids, paths, artifact URLs, or response shapes."
