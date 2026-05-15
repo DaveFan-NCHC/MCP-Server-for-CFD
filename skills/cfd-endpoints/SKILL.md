@@ -196,18 +196,11 @@ Important behavior:
 
 ### OpenClaw
 
-After `POST /api/visualizations`, preview with:
-
-```text
-GET /artifacts/{artifact_id}
-```
-
-If the environment supports inline artifact/file transfer, use that preview or transfer mechanism. If the user needs a file, download:
-
+After `POST /api/visualizations`, if the user needs a file, download:
 ```text
 GET /artifacts/{artifact_id}/download
 ```
-
+Then send the downloaded image file through an available file-transfer method in the environment (using absolute file paths).
 
 ## Minimal Example
 
@@ -245,5 +238,4 @@ GET /artifacts/{artifact_id}/download
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
 - Do not expect inline image data from `POST /api/visualizations`.
 - Do not use `/artifacts/{artifact_id}` for forced downloads; use `/artifacts/{artifact_id}/download`.
-- Do not expect HTTP responses to return server-side artifact, geometry, mesh, solver, or log paths.
 - Do not use the internal Docker host `cfd-server` in OpenWebUI Markdown unless the user's browser can resolve it.
