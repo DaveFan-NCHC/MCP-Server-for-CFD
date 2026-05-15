@@ -189,7 +189,6 @@ After `POST /api/visualizations`, render the image to the user as Markdown:
 ```
 
 Important behavior:
-- Use `http://localhost:8765`, not `http:localhost:8765`.
 - Use the exact returned `artifact_id`; do not use `filename`.
 - Use `/artifacts/{artifact_id}` for inline display, not `/download`.
 - Replace `localhost` when the user's browser cannot reach the CFD server on localhost.
