@@ -65,7 +65,7 @@ def workflow_results(api_client: TestClient) -> dict:
         api_client,
         "/api/meshes/2d",
         {
-            "geometry_file": results["geometry"]["file_path"],
+            "geometry_id": results["geometry"]["geometry_id"],
             "mesh_density": "medium",
             "wake_length": 18.0,
             "surface_points": 260,
@@ -78,7 +78,7 @@ def workflow_results(api_client: TestClient) -> dict:
         api_client,
         "/api/solver/run",
         {
-            "mesh_file": results["mesh"]["mesh_file"],
+            "mesh_id": results["mesh"]["mesh_id"],
             "velocity": 30.0,
             "angle_of_attack": 5.0,
             "solver_backend": "su2",
@@ -89,7 +89,7 @@ def workflow_results(api_client: TestClient) -> dict:
         api_client,
         "/api/meshes/2d",
         {
-            "geometry_file": results["geometry"]["file_path"],
+            "geometry_id": results["geometry"]["geometry_id"],
             "mesh_density": "coarse",
             "mesh_format": "su2",
             "domain_size": 8.0,
@@ -104,7 +104,7 @@ def workflow_results(api_client: TestClient) -> dict:
         api_client,
         "/api/solver/run",
         {
-            "mesh_file": results["mesh"]["mesh_file"],
+            "mesh_id": results["mesh"]["mesh_id"],
             "velocity": 30.0,
             "angle_of_attack": 5.0,
             "n_crit": 8.5,
@@ -112,6 +112,16 @@ def workflow_results(api_client: TestClient) -> dict:
             "xtr_lower": 1.0,
             "model_size": "large",
             "include_360_deg_effects": True,
+        },
+    )
+    results["workflow"] = _post_json(
+        api_client,
+        "/api/workflow/airfoil",
+        {
+            "naca_code": "0012",
+            "velocity": 30.0,
+            "angle_of_attack": 5.0,
+            "solver_backend": "neuralfoil",
         },
     )
     solver_check_response = api_client.get(

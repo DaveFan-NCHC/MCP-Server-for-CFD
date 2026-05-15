@@ -44,8 +44,12 @@ from cfd_server.core.storage import (
     geometry_metadata,
     mesh_metadata,
     mesh_metadata_path,
+    register_geometry,
+    register_mesh,
+    resolve_geometry_path,
     resolve_in_workspace,
     resolve_job,
+    resolve_mesh_path,
     store_job,
     write_json,
 )
@@ -80,6 +84,40 @@ def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> 
     except Exception as e:
         result["mesh_image_error"] = str(e)
     return result
+
+
+def _public_mesh_result(metadata: dict) -> dict:
+    public = dict(metadata)
+    for key in (
+        "mesh_file",
+        "geometry_file",
+        "mesh_image_file",
+        "geo_file",
+        "gmsh_stdout_log",
+        "gmsh_stderr_log",
+        "gmsh_command",
+    ):
+        public.pop(key, None)
+    public["has_mesh_preview"] = bool(metadata.get("mesh_image_file"))
+    return public
+
+
+def _without_internal_paths(payload: dict) -> dict:
+    public = dict(payload)
+    for key in (
+        "config_file",
+        "geo_file",
+        "gmsh_command",
+        "mesh_file",
+        "stderr_log",
+        "stdout_log",
+        "surface_file",
+        "volume_file",
+        "work_dir",
+        "working_dir",
+    ):
+        public.pop(key, None)
+    return public
 
 
 def generate_airfoil_geometry(
@@ -129,8 +167,9 @@ def generate_airfoil_geometry(
         af = af.repanel(n_points_per_side=n_points_per_side)
         coords = af.coordinates * chord_length
 
-        out_dir = WORKSPACE / f"geom_{naca_code}_{uuid.uuid4().hex[:6]}"
-        out_dir.mkdir()
+        geometry_id = f"geom_{uuid.uuid4().hex[:12]}"
+        out_dir = WORKSPACE / "geometries" / geometry_id
+        out_dir.mkdir(parents=True)
         dat_path = out_dir / f"naca{naca_code}.dat"
         with open(dat_path, "w", encoding="utf-8") as f:
             f.write(f"NACA {naca_code} chord={chord_length}\n")
@@ -139,21 +178,23 @@ def generate_airfoil_geometry(
 
         result = {
             "status": "success",
-            "file_path": str(dat_path),
+            "geometry_id": geometry_id,
             "naca_code": naca_code,
             "chord_length": chord_length,
             "n_points": len(coords),
             "n_points_per_side": n_points_per_side,
             "normalized": bool(normalize_geometry),
         }
-        write_json(out_dir / "geometry.json", result)
+        metadata = {**result, "file_path": str(dat_path)}
+        write_json(out_dir / "geometry.json", metadata)
+        register_geometry(geometry_id, dat_path)
         return result
     except Exception as e:
         return error(str(e))
 
 
 def generate_2d_mesh(
-    geometry_file: str,
+    geometry_id: str,
     domain_size: float = 15.0,
     mesh_density: Literal["coarse", "medium", "fine"] = "medium",
     mesh_format: Literal["placeholder", "su2"] = "placeholder",
@@ -169,9 +210,7 @@ def generate_2d_mesh(
     """Generate a 2D airfoil mesh.
 
     Args:
-        geometry_file: Path or filename of a generated airfoil `.dat` geometry file
-            inside the jobs workspace. Use the exact `file_path` returned by
-            `generate_airfoil_geometry`.
+        geometry_id: Exact id returned by `generate_airfoil_geometry`.
         domain_size: Farfield radius in chord lengths. Used by the Gmsh/SU2 mesh.
         mesh_density: Mesh resolution preset. `coarse` is fastest; `fine` is largest.
         mesh_format: `placeholder` writes a workflow placeholder for NeuralFoil;
@@ -190,12 +229,12 @@ def generate_2d_mesh(
             height from `target_y_plus`.
         gmsh_timeout_seconds: Wall-clock timeout for the Gmsh command.
     """
-    geom_path = resolve_in_workspace(geometry_file, suffix=".dat")
+    geom_path = resolve_geometry_path(geometry_id)
     if geom_path is None:
         return error(
-            f"Geometry not found in workspace: {geometry_file}",
+            f"Geometry not found: {geometry_id}",
             hint=(
-                "Call generate_airfoil_geometry first, then pass its file_path. "
+                "Call generate_airfoil_geometry first, then pass its geometry_id. "
                 "Do not guess filenames. Prefer run_airfoil_workflow to avoid "
                 "file handoff mistakes."
             ),
@@ -283,6 +322,10 @@ def generate_2d_mesh(
     if validation_error:
         return error(f"Invalid geometry metadata: {validation_error}")
 
+    mesh_id = f"mesh_{uuid.uuid4().hex[:12]}"
+    mesh_dir = WORKSPACE / "meshes" / mesh_id
+    mesh_dir.mkdir(parents=True, exist_ok=True)
+
     if mesh_format == "su2":
         if (
             boundary_layer_layers > 0
@@ -309,17 +352,19 @@ def generate_2d_mesh(
         )
         mesh_result = generate_su2_mesh(
             geometry_file=geom_path,
-            output_dir=geom_path.parent,
+            output_dir=mesh_dir,
             naca_code=naca_code,
             chord_length=chord_length,
             settings=settings,
         )
         if mesh_result.get("status") != "success":
-            return mesh_result
+            return _without_internal_paths(mesh_result)
 
         result = {
             "status": "success",
+            "mesh_id": mesh_id,
             "mesh_file": mesh_result["mesh_file"],
+            "geometry_id": geometry_id,
             "geometry_file": str(geom_path),
             "naca_code": naca_code,
             "chord_length": chord_length,
@@ -355,10 +400,11 @@ def generate_2d_mesh(
             geometry_file=geom_path,
         )
         write_json(mesh_metadata_path(Path(mesh_result["mesh_file"])), result)
-        return result
+        register_mesh(mesh_id, Path(mesh_result["mesh_file"]))
+        return _public_mesh_result(result)
 
     cell_count = MESH_CELL_COUNTS[mesh_density]
-    mesh_path = geom_path.parent / f"mesh_{mesh_density}.msh"
+    mesh_path = mesh_dir / "mesh.msh"
     mesh_path.write_text(
         "\n".join(
             [
@@ -377,7 +423,9 @@ def generate_2d_mesh(
 
     result = {
         "status": "success",
+        "mesh_id": mesh_id,
         "mesh_file": str(mesh_path),
+        "geometry_id": geometry_id,
         "geometry_file": str(geom_path),
         "naca_code": naca_code,
         "chord_length": chord_length,
@@ -399,11 +447,12 @@ def generate_2d_mesh(
     }
     _add_mesh_preview(result, mesh_file=mesh_path, geometry_file=geom_path)
     write_json(mesh_metadata_path(mesh_path), result)
-    return result
+    register_mesh(mesh_id, mesh_path)
+    return _public_mesh_result(result)
 
 
 def run_cfd_solver(
-    mesh_file: str,
+    mesh_id: str,
     velocity: float,
     angle_of_attack: float,
     max_iterations: int = 1000,
@@ -433,9 +482,7 @@ def run_cfd_solver(
     """Run a CFD backend.
 
     Args:
-        mesh_file: Path or filename of a mesh in the jobs workspace. Use `.msh`
-            placeholder meshes for NeuralFoil and `.su2` meshes for SU2. Use the
-            exact `mesh_file` returned by `generate_2d_mesh`.
+        mesh_id: Exact id returned by `generate_2d_mesh`.
         velocity: Free-stream velocity in m/s.
         angle_of_attack: Angle of attack in degrees.
         max_iterations: Solver iteration limit. For SU2 this maps to `ITER`.
@@ -474,19 +521,19 @@ def run_cfd_solver(
         return error(validation_error)
 
     if solver_backend == "su2":
-        mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+        mesh_path = resolve_mesh_path(mesh_id, suffix=".su2")
     else:
-        mesh_path = resolve_in_workspace(mesh_file, suffix=".msh")
+        mesh_path = resolve_mesh_path(mesh_id, suffix=".msh")
         if mesh_path is None:
-            mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+            mesh_path = resolve_mesh_path(mesh_id, suffix=".su2")
     if mesh_path is None:
         expected = ".su2" if solver_backend == "su2" else ".msh or .su2"
         return error(
-            f"Mesh not found in workspace: {mesh_file}",
+            f"Mesh not found: {mesh_id}",
             expected_mesh_suffix=expected,
             solver_backend=solver_backend,
             hint=(
-                "Call generate_2d_mesh first, then pass its mesh_file. "
+                "Call generate_2d_mesh first, then pass its mesh_id. "
                 "Do not guess filenames. Prefer run_airfoil_workflow to avoid "
                 "file handoff mistakes."
             ),
@@ -635,7 +682,7 @@ def run_cfd_solver(
             settings=su2_settings,
         )
         if su2_result.get("status") != "converged":
-            return su2_result
+            return _without_internal_paths(su2_result)
 
         job = {
             "status": "converged",
@@ -659,6 +706,8 @@ def run_cfd_solver(
             "mach_source": mach_source,
             "kinematic_viscosity": kinematic_viscosity,
             "speed_of_sound": speed_of_sound,
+            "mesh_id": mesh_meta.get("mesh_id", mesh_id),
+            "geometry_id": mesh_meta.get("geometry_id"),
             "mesh_file": su2_result["mesh_file"],
             "source_mesh_file": str(mesh_path),
             "mesh_metadata": mesh_meta,
@@ -681,7 +730,6 @@ def run_cfd_solver(
             "status": "converged",
             "job_id": job_id,
             "is_converged": True,
-            "working_dir": su2_result["working_dir"],
             "simulation_model": "SU2",
             "solver_backend": "su2",
             "mesh_solver_effective": True,
@@ -696,9 +744,6 @@ def run_cfd_solver(
             "cfl_number": cfl_number,
             "low_mach_prec": bool(low_mach_prec),
             "convergence_residual": convergence_residual,
-            "su2_config_file": su2_result["config_file"],
-            "su2_volume_file": su2_result.get("volume_file"),
-            "su2_surface_file": su2_result.get("surface_file"),
         }
 
     settings = NeuralFoilSettings(
@@ -753,6 +798,8 @@ def run_cfd_solver(
         "xtr_lower": xtr_lower,
         "model_size": model_size,
         "include_360_deg_effects": bool(include_360_deg_effects),
+        "mesh_id": mesh_meta.get("mesh_id", mesh_id),
+        "geometry_id": mesh_meta.get("geometry_id"),
         "mesh_file": str(mesh_path),
         "source_mesh_file": str(mesh_path),
         "mesh_metadata": mesh_meta,
@@ -768,7 +815,6 @@ def run_cfd_solver(
         "status": "converged",
         "job_id": job_id,
         "is_converged": True,
-        "working_dir": str(work_dir),
         "simulation_model": job["simulation_model"],
         "solver_backend": "neuralfoil",
         "mesh_solver_effective": False,
@@ -818,7 +864,7 @@ def run_airfoil_workflow(
     """Run geometry, mesh generation, and solver as one HTTP-friendly workflow.
 
     Use this endpoint when possible. It avoids the common failure mode where a
-    client invents or reuses a stale `geometry_file` or `mesh_file` between
+    client invents or reuses a stale `geometry_id` or `mesh_id` between
     separate calls.
 
     Args:
@@ -881,7 +927,7 @@ def run_airfoil_workflow(
         }
 
     mesh = generate_2d_mesh(
-        geometry_file=geometry["file_path"],
+        geometry_id=geometry["geometry_id"],
         domain_size=domain_size,
         mesh_density=mesh_density,
         mesh_format=mesh_format,
@@ -903,7 +949,7 @@ def run_airfoil_workflow(
         }
 
     solver = run_cfd_solver(
-        mesh_file=mesh["mesh_file"],
+        mesh_id=mesh["mesh_id"],
         velocity=velocity,
         angle_of_attack=angle_of_attack,
         max_iterations=max_iterations,
@@ -929,9 +975,8 @@ def run_airfoil_workflow(
         "status": "converged",
         "workflow": "generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
         "job_id": solver["job_id"],
-        "geometry_file": geometry["file_path"],
-        "mesh_file": mesh["mesh_file"],
-        "working_dir": solver["working_dir"],
+        "geometry_id": geometry["geometry_id"],
+        "mesh_id": mesh["mesh_id"],
         "solver_backend": solver_backend,
         "geometry": geometry,
         "mesh": mesh,

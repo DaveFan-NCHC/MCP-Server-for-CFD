@@ -43,15 +43,14 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
     "artifact_id": "vis_abc123",
     "filename": "dashboard_vis_abc123.jpg",
     "mimeType": "image/jpeg",
-    "preview_url": "/artifacts/vis_abc123",
-    "download_url": "/artifacts/vis_abc123/download",
-    "file_path": "/abs/path/to/jobs/job_xxx/artifacts/dashboard_vis_abc123.jpg",
     "size_bytes": 170868
   }
 }
 ```
 
-圖檔不直接塞進 JSON body，而是落地成 artifact。用 `GET /artifacts/{artifact_id}` 在瀏覽器預覽，或用 `GET /artifacts/{artifact_id}/download` 下載。
+圖檔不直接塞進 JSON body，而是落地成 artifact。用回傳的 `artifact_id` 組 `GET /artifacts/{artifact_id}` 在瀏覽器預覽，或組 `GET /artifacts/{artifact_id}/download` 下載。
+
+HTTP API 只回傳資源 id，不回傳伺服器端檔案路徑。手動流程請依序傳遞 `geometry_id`、`mesh_id`、`job_id`、`artifact_id`。
 
 ## 快速開始
 

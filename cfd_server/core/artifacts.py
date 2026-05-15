@@ -30,14 +30,6 @@ class ArtifactRecord(BaseModel):
         return Path(self.file_path)
 
 
-def artifact_preview_url(artifact_id: str) -> str:
-    return f"/artifacts/{artifact_id}"
-
-
-def artifact_download_url(artifact_id: str) -> str:
-    return f"/artifacts/{artifact_id}/download"
-
-
 def artifact_registry_path(artifact_id: str) -> Path:
     return ARTIFACT_REGISTRY_DIR / f"{artifact_id}.json"
 

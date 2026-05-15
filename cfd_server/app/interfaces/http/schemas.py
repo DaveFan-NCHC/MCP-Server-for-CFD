@@ -17,7 +17,7 @@ class GenerateAirfoilGeometryRequest(StrictModel):
 
 
 class Generate2DMeshRequest(StrictModel):
-    geometry_file: str
+    geometry_id: str
     domain_size: float = 15.0
     mesh_density: Literal["coarse", "medium", "fine"] = "medium"
     mesh_format: Literal["placeholder", "su2"] = "placeholder"
@@ -32,7 +32,7 @@ class Generate2DMeshRequest(StrictModel):
 
 
 class RunCfdSolverRequest(StrictModel):
-    mesh_file: str
+    mesh_id: str
     velocity: float
     angle_of_attack: float
     max_iterations: int = 1000

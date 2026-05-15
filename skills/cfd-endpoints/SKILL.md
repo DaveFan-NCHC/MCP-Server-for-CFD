@@ -5,7 +5,7 @@ description: Use the current `cfd-server` HTTP endpoints and artifact preview/do
 
 # CFD HTTP Endpoints
 
-Use the exact ids and file paths returned by earlier API responses. Do not invent filenames. The server keeps intermediate files under `jobs/` and expects later calls to reuse returned values exactly.
+Use the exact ids returned by earlier API responses. Do not invent filenames or server paths. The server keeps intermediate files internally and expects later calls to reuse returned ids exactly.
 
 Prefer `POST /api/workflow/airfoil` (`run_airfoil_workflow`) for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
 
@@ -43,15 +43,15 @@ Inputs:
 
 Success output includes:
 - `status: "success"`
-- `file_path`
+- `geometry_id`
 - `naca_code`
 
-Pass `file_path` directly into `/api/meshes/2d.geometry_file`.
+Pass `geometry_id` directly into `/api/meshes/2d.geometry_id`.
 
 ### `POST /api/meshes/2d`
 
 Inputs:
-- required `geometry_file`
+- required `geometry_id`
 - mesh controls such as `mesh_density`, `mesh_format`, `domain_size`
 
 Important behavior:
@@ -59,16 +59,16 @@ Important behavior:
 - `mesh_format="su2"` uses Gmsh and is required for real SU2 runs
 
 Success output includes:
-- `mesh_file`
-- `mesh_image_file`
+- `mesh_id`
+- `has_mesh_preview`
 - `mesh_format`
 
-Pass `mesh_file` directly into `POST /api/solver/run`.
+Pass `mesh_id` directly into `POST /api/solver/run`.
 
 ### `POST /api/solver/run`
 
 Inputs:
-- required `mesh_file`
+- required `mesh_id`
 - required `velocity`
 - required `angle_of_attack`
 - optional `solver_backend`
@@ -124,9 +124,6 @@ Success output shape:
     "artifact_id": "vis_xxx",
     "filename": "dashboard_vis_xxx.jpg",
     "mimeType": "image/jpeg",
-    "preview_url": "/artifacts/vis_xxx",
-    "download_url": "/artifacts/vis_xxx/download",
-    "file_path": "/abs/path/to/jobs/job_xxx/artifacts/dashboard_vis_xxx.jpg",
     "size_bytes": 170868
   }
 }
@@ -144,15 +141,15 @@ Use this when the user wants the whole sequence in one API call.
 
 Success output includes:
 - `job_id`
-- `geometry_file`
-- `mesh_file`
+- `geometry_id`
+- `mesh_id`
 - nested `geometry`, `mesh`, and `solver` payloads
 
 After success, call `POST /api/visualizations` with the returned `job_id`.
 
 ## HTTP Artifact Endpoints
 
-Use the artifact URLs returned by `POST /api/visualizations`; do not construct file names or guess paths.
+Use the exact `artifact_id` returned by `POST /api/visualizations`; do not construct file names or guess paths.
 
 Preview:
 
@@ -162,7 +159,7 @@ GET /artifacts/{artifact_id}
 
 Behavior:
 - returns the binary image file with `Content-Disposition: inline`
-- use `artifact.preview_url` when the user wants to open or view the image in a browser
+- use `/artifacts/{artifact_id}` when the user wants to open or view the image in a browser
 
 Download:
 
@@ -172,8 +169,8 @@ GET /artifacts/{artifact_id}/download
 
 Behavior:
 - returns the binary image file with `Content-Disposition: attachment`
-- use `artifact.download_url` when the user asks for a downloadable image file
-- When the user asks for a visualization image file and cannot access the CFD server directly, download `artifact.download_url` first, then send the downloaded image file through an available file-transfer method in the environment. Treat `artifact.file_path` as a server-side path, not a user-visible link.
+- use `/artifacts/{artifact_id}/download` when the user asks for a downloadable image file
+- When the user asks for a visualization image file and cannot access the CFD server directly, download `/artifacts/{artifact_id}/download` first, then send the downloaded image file through an available file-transfer method in the environment.
 
 ## Minimal Example
 
@@ -200,13 +197,13 @@ Behavior:
 }
 ```
 
-4. If the user can access the CFD server and wants browser viewing, provide `artifact.preview_url`. If the user needs a file, download `artifact.download_url` and send the downloaded image through an available file-transfer method (Using absolute paths first). Treat `artifact.file_path` as a server-side path, not a user-visible link.
+4. If the user can access the CFD server and wants browser viewing, provide `/artifacts/{artifact_id}`. If the user needs a file, download `/artifacts/{artifact_id}/download` and send the downloaded image through an available file-transfer method.
 
 ## Pitfalls
 
-- Do not guess `geometry_file`, `mesh_file`, or `job_id`.
+- Do not guess `geometry_id`, `mesh_id`, `artifact_id`, or `job_id`.
 - Do not ask `visualize_cfd_results` for SU2 polar plots.
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
 - Do not expect inline image data from `POST /api/visualizations`.
-- Do not use `artifact.preview_url` for forced downloads; use `artifact.download_url`.
-- Do not give `artifact.file_path` or `artifact.download_url` directly to the user unless they are working on the same filesystem as the server.
+- Do not use `/artifacts/{artifact_id}` for forced downloads; use `/artifacts/{artifact_id}/download`.
+- Do not expect HTTP responses to return server-side artifact, geometry, mesh, solver, or log paths.

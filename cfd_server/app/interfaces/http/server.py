@@ -30,8 +30,8 @@ api_router = APIRouter(prefix="/api", tags=["cfd"])
 @api_router.post(
     "/geometry/airfoil",
     response_description=(
-        "Airfoil geometry generation result, including the generated geometry file "
-        "path on success or an error message."
+        "Airfoil geometry generation result, including a geometry id on success "
+        "or an error message."
     ),
 )
 def create_airfoil_geometry(payload: GenerateAirfoilGeometryRequest) -> dict[str, Any]:
@@ -41,7 +41,7 @@ def create_airfoil_geometry(payload: GenerateAirfoilGeometryRequest) -> dict[str
 @api_router.post(
     "/meshes/2d",
     response_description=(
-        "2D mesh generation result, including mesh file paths and mesh metadata on "
+        "2D mesh generation result, including a mesh id and mesh metadata on "
         "success or an error message."
     ),
 )
@@ -88,8 +88,8 @@ def run_airfoil_workflow_endpoint(
     "/visualizations",
     response_model=VisualizationResponse,
     response_description=(
-        "Visualization generation result, including artifact metadata and a download "
-        "URL on success or an error summary."
+        "Visualization generation result, including artifact metadata on success "
+        "or an error summary."
     ),
 )
 def create_visualization(

@@ -9,9 +9,6 @@ class VisualizationArtifact(BaseModel):
     artifact_id: str
     filename: str
     mimeType: str
-    preview_url: str
-    download_url: str
-    file_path: str
     size_bytes: int
 
 
