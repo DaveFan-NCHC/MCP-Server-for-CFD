@@ -9,8 +9,12 @@ Use the exact ids returned by earlier API responses. Do not invent filenames or 
 
 Prefer `POST /api/workflow/airfoil` (`run_airfoil_workflow`) for end-to-end runs. Use the step-by-step endpoints only when the user explicitly wants control over geometry, mesh, or solver settings.
 
-Base URL: `http://cfd-server:8765`
-If failing, ask the user to check real url in your environment.
+Agent API base URL: `http://cfd-server:8765`
+If failing, ask the user to check real URL in your environment.
+
+Browser artifact base URL:
+- OpenClaw/default: use the artifact preview/download flow available in the environment.
+- OpenWebUI: use a browser-reachable HTTP URL, usually `http://localhost:8765` when OpenWebUI and the user browser are on the same machine. If OpenWebUI is remote or containerized, replace `localhost` with the host name that the user's browser can reach.
 
 ## Endpoint Order
 
@@ -172,6 +176,40 @@ Behavior:
 - use `/artifacts/{artifact_id}/download` when the user asks for a downloadable image file
 - When the user asks for a visualization image file and cannot access the CFD server directly, download `/artifacts/{artifact_id}/download` first, then send the downloaded image file through an available file-transfer method in the environment.
 
+## Platform Display Rules
+
+Choose the display format based on the client platform. Keep API calls pointed at the agent API base URL, but make image links point at a URL the user's browser can reach.
+
+### OpenWebUI/default
+
+After `POST /api/visualizations`, render the image to the user as Markdown:
+
+```md
+![image](http://localhost:8765/artifacts/{artifact_id})
+```
+
+Important behavior:
+- Use `http://localhost:8765`, not `http:localhost:8765`.
+- Use the exact returned `artifact_id`; do not use `filename`.
+- Use `/artifacts/{artifact_id}` for inline display, not `/download`.
+- Replace `localhost` when the user's browser cannot reach the CFD server on localhost.
+- Keep the Markdown image URL absolute. Relative URLs such as `/artifacts/{artifact_id}` may resolve against the OpenWebUI origin instead of the CFD server.
+
+### OpenClaw
+
+After `POST /api/visualizations`, preview with:
+
+```text
+GET /artifacts/{artifact_id}
+```
+
+If the environment supports inline artifact/file transfer, use that preview or transfer mechanism. If the user needs a file, download:
+
+```text
+GET /artifacts/{artifact_id}/download
+```
+
+
 ## Minimal Example
 
 1. Call `POST /api/workflow/airfoil`:
@@ -197,7 +235,9 @@ Behavior:
 }
 ```
 
-4. If the user can access the CFD server and wants browser viewing, provide `/artifacts/{artifact_id}`. If the user needs a file, download `/artifacts/{artifact_id}/download` and send the downloaded image through an available file-transfer method.
+4. Display the visualization using the platform rule:
+   - OpenClaw/default: provide or preview `/artifacts/{artifact_id}`; if the user needs a file, download `/artifacts/{artifact_id}/download` and send the downloaded image through an available file-transfer method.
+   - OpenWebUI: return `![image](http://localhost:8765/artifacts/{artifact_id})`, replacing `localhost` when needed with a browser-reachable host.
 
 ## Pitfalls
 
@@ -207,3 +247,4 @@ Behavior:
 - Do not expect inline image data from `POST /api/visualizations`.
 - Do not use `/artifacts/{artifact_id}` for forced downloads; use `/artifacts/{artifact_id}/download`.
 - Do not expect HTTP responses to return server-side artifact, geometry, mesh, solver, or log paths.
+- Do not use the internal Docker host `cfd-server` in OpenWebUI Markdown unless the user's browser can resolve it.
