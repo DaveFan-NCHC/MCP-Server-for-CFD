@@ -200,7 +200,7 @@ Behavior:
 }
 ```
 
-4. If the user can access the CFD server and wants browser viewing, provide `artifact.preview_url`. If the user needs a file, download `artifact.download_url` and send the downloaded image through an available file-transfer method. Treat `artifact.file_path` as a server-side path, not a user-visible link.
+4. If the user can access the CFD server and wants browser viewing, provide `artifact.preview_url`. If the user needs a file, download `artifact.download_url` and send the downloaded image through an available file-transfer method (Using absolute paths first). Treat `artifact.file_path` as a server-side path, not a user-visible link.
 
 ## Pitfalls
 
