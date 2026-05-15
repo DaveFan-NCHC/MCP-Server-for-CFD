@@ -9,7 +9,22 @@ from cfd_server.core.artifacts import load_artifact_record
 router = APIRouter(tags=["artifacts"])
 
 
-@router.get("/artifacts/{artifact_id}", name="download_artifact", include_in_schema=False)
+@router.get(
+    "/artifacts/{artifact_id}",
+    name="download_artifact",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "Visualization artifact file.",
+            "content": {
+                "image/jpeg": {},
+                "image/png": {},
+                "application/octet-stream": {},
+            },
+        },
+        404: {"description": "Artifact record or file was not found."},
+    },
+)
 async def download_artifact(artifact_id: str) -> Response:
     record = load_artifact_record(artifact_id)
     if record is None:

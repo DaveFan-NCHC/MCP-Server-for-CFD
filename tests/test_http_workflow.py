@@ -17,7 +17,25 @@ def test_api_routes_are_registered(api_client) -> None:
         "/api/solver/results/{job_id}",
         "/api/workflow/airfoil",
         "/api/visualizations",
+        "/artifacts/{artifact_id}",
     }.issubset(paths)
+
+
+def test_api_routes_have_response_descriptions(api_client) -> None:
+    response = api_client.get("/openapi.json")
+    assert response.status_code == 200
+
+    for path, operations in response.json()["paths"].items():
+        for method, operation in operations.items():
+            if method not in {"get", "post", "put", "patch", "delete"}:
+                continue
+
+            success_response = operation["responses"].get("200")
+            assert success_response is not None, (method, path)
+            assert success_response["description"] != "Successful Response", (
+                method,
+                path,
+            )
 
 
 def test_geometry_generation_and_validation(workflow_results: dict) -> None:

@@ -181,8 +181,8 @@ def visualize_cfd_results(
     try:
         if plot_kind == "mesh":
             summary = (
-                f"Successfully generated 'mesh' plot for job {resolved_job_id} "
-                f"(NACA{job['naca_code']})."
+                f"Successfully generated 'mesh' plot for job {resolved_job_id} (NACA{job['naca_code']}, "
+                f" next using `/artifacts/{{artifact_id}}` to get the artifact image. )."
             )
             png_bytes = _mesh_preview_bytes_from_job(job)
         else:
