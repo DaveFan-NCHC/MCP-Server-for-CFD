@@ -12,6 +12,8 @@ Endpoints call this service layer for:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -66,6 +68,12 @@ from cfd_server.core.validation import (
     positive_int,
 )
 
+_SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cfd-solver")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
 
 def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> dict:
     image_file = mesh_file.with_suffix(".png")
@@ -118,6 +126,199 @@ def _without_internal_paths(payload: dict) -> dict:
     ):
         public.pop(key, None)
     return public
+
+
+def _update_job(job_id: str, updates: dict) -> dict:
+    _, existing = resolve_job(job_id)
+    job = dict(existing or {})
+    job.update(updates)
+    job["updated_at"] = _utc_now()
+    store_job(job_id, job)
+    return job
+
+
+def _run_su2_job_background(
+    *,
+    job_id: str,
+    mesh_path: Path,
+    work_dir: Path,
+    mach: float,
+    angle_of_attack: float,
+    reynolds: float,
+    chord_length: float,
+    max_iterations: int,
+    settings: SU2Settings,
+) -> None:
+    _update_job(
+        job_id,
+        {
+            "status": "running",
+            "is_converged": False,
+            "message": "SU2_CFD is running.",
+            "started_at": _utc_now(),
+        },
+    )
+
+    try:
+        su2_result = run_su2_case(
+            mesh_path=mesh_path,
+            work_dir=work_dir,
+            mach=mach,
+            angle_of_attack=angle_of_attack,
+            reynolds=reynolds,
+            chord_length=chord_length,
+            max_iterations=max_iterations,
+            settings=settings,
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            {
+                "status": "failed",
+                "is_converged": False,
+                "message": f"SU2_CFD failed before completion: {exc}",
+                "completed_at": _utc_now(),
+            },
+        )
+        return
+
+    if su2_result.get("status") != "converged":
+        _update_job(
+            job_id,
+            {
+                "status": "failed",
+                "is_converged": False,
+                "message": su2_result.get("message", "SU2_CFD did not converge."),
+                "solver_error": _without_internal_paths(su2_result),
+                "completed_at": _utc_now(),
+            },
+        )
+        return
+
+    _update_job(
+        job_id,
+        {
+            "status": "converged",
+            "is_converged": True,
+            "message": "SU2_CFD completed successfully.",
+            "cl": su2_result["cl"],
+            "cd": su2_result["cd"],
+            "cm": su2_result["cm"],
+            "mesh_file": su2_result["mesh_file"],
+            "su2_config_file": su2_result["config_file"],
+            "su2_stdout_log": su2_result["stdout_log"],
+            "su2_stderr_log": su2_result["stderr_log"],
+            "su2_volume_file": su2_result.get("volume_file"),
+            "su2_surface_file": su2_result.get("surface_file"),
+            "completed_at": _utc_now(),
+        },
+    )
+
+
+def _submit_su2_job(
+    *,
+    mesh_path: Path,
+    mesh_meta: dict,
+    naca_code: str,
+    chord_length: float,
+    velocity: float,
+    angle_of_attack: float,
+    reynolds: float,
+    reynolds_source: str,
+    mach_value: float,
+    mach_source: str,
+    kinematic_viscosity: float,
+    speed_of_sound: float,
+    max_iterations: int,
+    turbulence_model: str,
+    cfl_number: float,
+    low_mach_prec: bool,
+    convergence_residual: float,
+    su2_timeout_seconds: int,
+) -> dict:
+    job_id = uuid.uuid4().hex[:12]
+    work_dir = WORKSPACE / f"job_{job_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    job = {
+        "status": "submitted",
+        "is_converged": False,
+        "simulation_model": "SU2",
+        "solver_backend": "su2",
+        "mesh_solver_effective": True,
+        "message": "SU2_CFD job was submitted and will run in the background.",
+        "cl": None,
+        "cd": None,
+        "cm": None,
+        "cpmin": None,
+        "top_xtr": None,
+        "bot_xtr": None,
+        "naca_code": naca_code,
+        "chord_length": chord_length,
+        "velocity": velocity,
+        "aoa": angle_of_attack,
+        "reynolds": reynolds,
+        "reynolds_source": reynolds_source,
+        "mach": mach_value,
+        "mach_source": mach_source,
+        "kinematic_viscosity": kinematic_viscosity,
+        "speed_of_sound": speed_of_sound,
+        "mesh_id": mesh_meta.get("mesh_id"),
+        "geometry_id": mesh_meta.get("geometry_id"),
+        "mesh_file": str(mesh_path),
+        "source_mesh_file": str(mesh_path),
+        "mesh_metadata": mesh_meta,
+        "mesh_image_file": mesh_meta.get("mesh_image_file"),
+        "work_dir": str(work_dir),
+        "turbulence_model": turbulence_model,
+        "cfl_number": cfl_number,
+        "low_mach_prec": bool(low_mach_prec),
+        "convergence_residual": convergence_residual,
+        "max_iterations": max_iterations,
+        "created_at": _utc_now(),
+        "updated_at": _utc_now(),
+        "note": "SU2_CFD runs asynchronously. Poll check_solver_results with this job_id.",
+    }
+    store_job(job_id, job)
+
+    su2_settings = SU2Settings(
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        convergence_residual=convergence_residual,
+        low_mach_prec=bool(low_mach_prec),
+        timeout_seconds=su2_timeout_seconds,
+    )
+    _SOLVER_EXECUTOR.submit(
+        _run_su2_job_background,
+        job_id=job_id,
+        mesh_path=mesh_path,
+        work_dir=work_dir,
+        mach=mach_value,
+        angle_of_attack=angle_of_attack,
+        reynolds=reynolds,
+        chord_length=chord_length,
+        max_iterations=max_iterations,
+        settings=su2_settings,
+    )
+
+    return {
+        "status": "submitted",
+        "job_id": job_id,
+        "is_converged": False,
+        "simulation_model": "SU2",
+        "solver_backend": "su2",
+        "mesh_solver_effective": True,
+        "message": job["message"],
+        "reynolds": reynolds,
+        "reynolds_source": reynolds_source,
+        "mach": mach_value,
+        "mach_source": mach_source,
+        "turbulence_model": turbulence_model,
+        "cfl_number": cfl_number,
+        "low_mach_prec": bool(low_mach_prec),
+        "convergence_residual": convergence_residual,
+        "next_step": "Poll check_solver_results with this job_id until status is converged or failed.",
+    }
 
 
 def generate_airfoil_geometry(
@@ -662,89 +863,26 @@ def run_cfd_solver(
         )
 
     if solver_backend == "su2":
-        job_id = uuid.uuid4().hex[:12]
-        work_dir = WORKSPACE / f"job_{job_id}"
-        su2_settings = SU2Settings(
-            turbulence_model=turbulence_model,
-            cfl_number=cfl_number,
-            convergence_residual=convergence_residual,
-            low_mach_prec=bool(low_mach_prec),
-            timeout_seconds=su2_timeout_seconds,
-        )
-        su2_result = run_su2_case(
+        return _submit_su2_job(
             mesh_path=mesh_path,
-            work_dir=work_dir,
-            mach=mach_value,
+            mesh_meta={**mesh_meta, "mesh_id": mesh_meta.get("mesh_id", mesh_id)},
+            naca_code=naca_code,
+            chord_length=chord_length,
+            velocity=velocity,
             angle_of_attack=angle_of_attack,
             reynolds=reynolds,
-            chord_length=chord_length,
+            reynolds_source=reynolds_source,
+            mach_value=mach_value,
+            mach_source=mach_source,
+            kinematic_viscosity=kinematic_viscosity,
+            speed_of_sound=speed_of_sound,
             max_iterations=max_iterations,
-            settings=su2_settings,
+            turbulence_model=turbulence_model,
+            cfl_number=cfl_number,
+            low_mach_prec=bool(low_mach_prec),
+            convergence_residual=convergence_residual,
+            su2_timeout_seconds=su2_timeout_seconds,
         )
-        if su2_result.get("status") != "converged":
-            return _without_internal_paths(su2_result)
-
-        job = {
-            "status": "converged",
-            "is_converged": True,
-            "simulation_model": "SU2",
-            "solver_backend": "su2",
-            "mesh_solver_effective": True,
-            "cl": su2_result["cl"],
-            "cd": su2_result["cd"],
-            "cm": su2_result["cm"],
-            "cpmin": None,
-            "top_xtr": None,
-            "bot_xtr": None,
-            "naca_code": naca_code,
-            "chord_length": chord_length,
-            "velocity": velocity,
-            "aoa": angle_of_attack,
-            "reynolds": reynolds,
-            "reynolds_source": reynolds_source,
-            "mach": mach_value,
-            "mach_source": mach_source,
-            "kinematic_viscosity": kinematic_viscosity,
-            "speed_of_sound": speed_of_sound,
-            "mesh_id": mesh_meta.get("mesh_id", mesh_id),
-            "geometry_id": mesh_meta.get("geometry_id"),
-            "mesh_file": su2_result["mesh_file"],
-            "source_mesh_file": str(mesh_path),
-            "mesh_metadata": mesh_meta,
-            "mesh_image_file": mesh_meta.get("mesh_image_file"),
-            "work_dir": su2_result["working_dir"],
-            "su2_config_file": su2_result["config_file"],
-            "su2_stdout_log": su2_result["stdout_log"],
-            "su2_stderr_log": su2_result["stderr_log"],
-            "su2_volume_file": su2_result.get("volume_file"),
-            "su2_surface_file": su2_result.get("surface_file"),
-            "turbulence_model": turbulence_model,
-            "cfl_number": cfl_number,
-            "low_mach_prec": bool(low_mach_prec),
-            "convergence_residual": convergence_residual,
-            "max_iterations": max_iterations,
-            "note": "SU2_CFD was used with a real SU2 mesh file.",
-        }
-        store_job(job_id, job)
-        return {
-            "status": "converged",
-            "job_id": job_id,
-            "is_converged": True,
-            "simulation_model": "SU2",
-            "solver_backend": "su2",
-            "mesh_solver_effective": True,
-            "cl": job["cl"],
-            "cd": job["cd"],
-            "cm": job["cm"],
-            "reynolds": reynolds,
-            "reynolds_source": reynolds_source,
-            "mach": mach_value,
-            "mach_source": mach_source,
-            "turbulence_model": turbulence_model,
-            "cfl_number": cfl_number,
-            "low_mach_prec": bool(low_mach_prec),
-            "convergence_residual": convergence_residual,
-        }
 
     settings = NeuralFoilSettings(
         n_crit=n_crit,
@@ -962,7 +1100,7 @@ def run_airfoil_workflow(
         convergence_residual=convergence_residual,
         su2_timeout_seconds=su2_timeout_seconds,
     )
-    if solver.get("status") != "converged":
+    if solver.get("status") not in {"converged", "submitted", "running"}:
         return {
             "status": "error",
             "failed_step": "run_cfd_solver",
@@ -971,8 +1109,16 @@ def run_airfoil_workflow(
             "solver": solver,
         }
 
+    next_step = (
+        "Poll check_solver_results with this job_id until status is converged or failed."
+        if solver.get("status") in {"submitted", "running"}
+        else (
+            "Call visualize_cfd_results with this job_id. Use plot_kind='dashboard' "
+            "for a complete first visualization."
+        )
+    )
     return {
-        "status": "converged",
+        "status": solver["status"],
         "workflow": "generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
         "job_id": solver["job_id"],
         "geometry_id": geometry["geometry_id"],
@@ -981,10 +1127,7 @@ def run_airfoil_workflow(
         "geometry": geometry,
         "mesh": mesh,
         "solver": solver,
-        "next_step": (
-            "Call visualize_cfd_results with this job_id. Use plot_kind='dashboard' "
-            "for a complete first visualization."
-        ),
+        "next_step": next_step,
     }
 
 
@@ -1008,22 +1151,17 @@ def check_solver_results(job_id: str = "") -> dict:
             "message": f"Job not found: {job_id}",
         }
 
-    return {
+    result = {
         "job_id": resolved_job_id,
-        "status": job["status"],
-        "is_converged": job["is_converged"],
+        "status": job.get("status", "unknown"),
+        "is_converged": bool(job.get("is_converged", False)),
         "simulation_model": job.get("simulation_model", "NeuralFoil surrogate"),
         "solver_backend": job.get("solver_backend", "neuralfoil"),
         "mesh_solver_effective": job.get("mesh_solver_effective", False),
-        "cl": job["cl"],
-        "cd": job["cd"],
-        "cm": job["cm"],
-        "cpmin": job["cpmin"],
-        "transition_top_x_over_c": job["top_xtr"],
-        "transition_bot_x_over_c": job["bot_xtr"],
-        "reynolds": job["reynolds"],
+        "message": job.get("message"),
+        "reynolds": job.get("reynolds"),
         "reynolds_source": job.get("reynolds_source", "computed"),
-        "mach": job["mach"],
+        "mach": job.get("mach"),
         "mach_source": job.get("mach_source", "computed"),
         "n_crit": job.get("n_crit", DEFAULT_N_CRIT),
         "xtr_upper": job.get("xtr_upper", DEFAULT_XTR_UPPER),
@@ -1036,5 +1174,30 @@ def check_solver_results(job_id: str = "") -> dict:
         "turbulence_model": job.get("turbulence_model"),
         "cfl_number": job.get("cfl_number"),
         "convergence_residual": job.get("convergence_residual"),
+        "created_at": job.get("created_at"),
+        "started_at": job.get("started_at"),
+        "completed_at": job.get("completed_at"),
+        "updated_at": job.get("updated_at"),
         "note": job.get("note"),
     }
+    if job.get("status") == "failed" and job.get("solver_error"):
+        result["solver_error"] = job["solver_error"]
+    if job.get("status") != "converged":
+        result["next_step"] = (
+            "Poll this endpoint again while status is submitted or running."
+            if job.get("status") in {"submitted", "running"}
+            else None
+        )
+        return result
+
+    result.update(
+        {
+            "cl": job["cl"],
+            "cd": job["cd"],
+            "cm": job["cm"],
+            "cpmin": job["cpmin"],
+            "transition_top_x_over_c": job["top_xtr"],
+            "transition_bot_x_over_c": job["bot_xtr"],
+        }
+    )
+    return result

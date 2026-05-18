@@ -52,8 +52,8 @@ def create_2d_mesh(payload: Generate2DMeshRequest) -> dict[str, Any]:
 @api_router.post(
     "/solver/run",
     response_description=(
-        "CFD solver run result, including aerodynamic coefficients and job metadata "
-        "on success or an error message."
+        "NeuralFoil result or SU2 background job submission, including job metadata "
+        "or an error message."
     ),
 )
 def run_solver(payload: RunCfdSolverRequest) -> dict[str, Any]:
@@ -63,8 +63,8 @@ def run_solver(payload: RunCfdSolverRequest) -> dict[str, Any]:
 @api_router.get(
     "/solver/results/{job_id}",
     response_description=(
-        "Stored solver result for the requested job, or an error message if the job "
-        "cannot be found."
+        "Stored solver status/result for the requested job, or an error message if "
+        "the job cannot be found."
     ),
 )
 def get_solver_results(job_id: str) -> dict[str, Any]:
@@ -74,8 +74,8 @@ def get_solver_results(job_id: str) -> dict[str, Any]:
 @api_router.post(
     "/workflow/airfoil",
     response_description=(
-        "End-to-end airfoil workflow result, including geometry, mesh, and solver "
-        "outputs on success or an error message."
+        "End-to-end airfoil workflow result, including geometry, mesh, and either "
+        "solver output or SU2 job submission."
     ),
 )
 def run_airfoil_workflow_endpoint(

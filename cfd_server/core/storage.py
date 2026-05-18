@@ -185,6 +185,7 @@ def job_result_path(job_id: str) -> Path:
 
 def store_job(job_id: str, job: dict[str, Any]) -> None:
     JOBS[job_id] = job
+    job_result_path(job_id).parent.mkdir(parents=True, exist_ok=True)
     write_json(job_result_path(job_id), json_ready_job(job))
 
 

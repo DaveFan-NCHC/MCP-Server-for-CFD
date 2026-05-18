@@ -13,9 +13,9 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
 |---|---|
 | `POST /api/geometry/airfoil` | 從 NACA 4/5 位數代碼生成翼型座標 (`.dat`) |
 | `POST /api/meshes/2d` | 生成 2D 網格，支援 placeholder 與 SU2/Gmsh |
-| `POST /api/solver/run` | 執行 NeuralFoil 或 SU2 求解 |
-| `GET /api/solver/results/{job_id}` | 查詢 CL / CD / CM / Cpmin / 轉捩點 |
-| `POST /api/workflow/airfoil` | 一次完成 geometry -> mesh -> solver |
+| `POST /api/solver/run` | 執行 NeuralFoil，或提交非同步 SU2 求解 |
+| `GET /api/solver/results/{job_id}` | 查詢 job 狀態；完成後回傳 CL / CD / CM / Cpmin / 轉捩點 |
+| `POST /api/workflow/airfoil` | 一次完成 geometry -> mesh -> solver；SU2 只提交背景求解 |
 | `POST /api/visualizations` | 生成視覺化 artifact metadata |
 | `GET /artifacts/{artifact_id}` | 在瀏覽器 inline 預覽視覺化圖檔 |
 | `GET /artifacts/{artifact_id}/download` | 下載視覺化圖檔 |
@@ -51,6 +51,8 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
 圖檔不直接塞進 JSON body，而是落地成 artifact。用回傳的 `artifact_id` 組 `GET /artifacts/{artifact_id}` 在瀏覽器預覽，或組 `GET /artifacts/{artifact_id}/download` 下載。
 
 HTTP API 只回傳資源 id，不回傳伺服器端檔案路徑。手動流程請依序傳遞 `geometry_id`、`mesh_id`、`job_id`、`artifact_id`。
+
+SU2 求解是非同步工作。`POST /api/solver/run` 或 `POST /api/workflow/airfoil` 使用 `solver_backend="su2"` 時會回傳 `status: "submitted"` 與 `job_id`；之後用 `GET /api/solver/results/{job_id}` 輪詢，直到狀態變成 `converged` 或 `failed`。NeuralFoil surrogate 仍同步回傳結果。
 
 ## 快速開始
 
@@ -126,6 +128,27 @@ curl -X POST http://localhost:8765/api/workflow/airfoil \
   }'
 ```
 
+SU2 一鍵工作流會先產生 SU2/Gmsh mesh，然後提交背景求解：
+
+```bash
+curl -X POST http://localhost:8765/api/workflow/airfoil \
+  -H "content-type: application/json" \
+  -d '{
+    "naca_code": "0012",
+    "velocity": 30.0,
+    "angle_of_attack": 5.0,
+    "mesh_format": "su2",
+    "solver_backend": "su2",
+    "max_iterations": 500
+  }'
+```
+
+查詢背景求解：
+
+```bash
+curl http://localhost:8765/api/solver/results/06936164e5a7
+```
+
 ### 視覺化
 
 ```bash
@@ -142,6 +165,7 @@ curl -X POST http://localhost:8765/api/visualizations \
 
 - `tests/conftest.py`: 共用 FastAPI `TestClient` 與 workflow fixture
 - `tests/test_http_workflow.py`: 幾何、網格、求解、結果查詢、路由註冊
+- `tests/test_async_su2_solver.py`: SU2 非同步提交與狀態轉換
 - `tests/test_visualization_artifacts.py`: artifact metadata 與落地檔案
 - `tests/test_artifact_download.py`: artifact HTTP download endpoint
 - `tests/test_su2_config.py`: SU2 config 單元測試

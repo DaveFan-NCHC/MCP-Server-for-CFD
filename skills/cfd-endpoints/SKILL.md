@@ -22,6 +22,7 @@ Use one of these flows:
 
 1. Atomic workflow:
    - `POST /api/workflow/airfoil`
+   - if `status` is `submitted` or `running`, poll `GET /api/solver/results/{job_id}` until `status` is `converged` or `failed`; stop and report the error if it fails
    - `POST /api/visualizations`
    - HTTP `GET /artifacts/{artifact_id}` to preview the image inline
    - HTTP `GET /artifacts/{artifact_id}/download` when the user needs a downloaded file
@@ -30,7 +31,7 @@ Use one of these flows:
    - `POST /api/geometry/airfoil`
    - `POST /api/meshes/2d`
    - `POST /api/solver/run`
-   - optional `GET /api/solver/results/{job_id}` to re-read coefficients or verify solver status
+   - if `status` is `submitted` or `running`, poll `GET /api/solver/results/{job_id}` until `status` is `converged` or `failed`; stop and report the error if it fails
    - `POST /api/visualizations`
    - HTTP `GET /artifacts/{artifact_id}` to preview the image inline
    - HTTP `GET /artifacts/{artifact_id}/download` when the user needs a downloaded file
@@ -78,15 +79,16 @@ Inputs:
 - optional `solver_backend`
 
 Important behavior:
-- `solver_backend="neuralfoil"` works with placeholder meshes
-- `solver_backend="su2"` expects a real `.su2` mesh
+- `solver_backend="neuralfoil"` works with placeholder meshes and returns coefficients synchronously
+- `solver_backend="su2"` expects a real `.su2` mesh and submits a background job asynchronously
 
 Success output includes:
-- `status: "converged"`
 - `job_id`
-- solver result fields such as `cl`, `cd`, `cm`
+- `status`
+- NeuralFoil: `status: "converged"` plus solver result fields such as `cl`, `cd`, `cm`
+- SU2: `status: "submitted"` and no final coefficients yet
 
-Pass `job_id` directly into `GET /api/solver/results/{job_id}` or `POST /api/visualizations`.
+For SU2, pass `job_id` into `GET /api/solver/results/{job_id}` and poll until the job is complete. Only pass a `job_id` into `POST /api/visualizations` after `status` is `converged`.
 
 ### `GET /api/solver/results/{job_id}`
 
@@ -94,6 +96,12 @@ Input:
 - required `job_id`
 
 Use it to re-read coefficients and solver status. Do not call it without an exact `job_id`.
+
+Status behavior:
+- `submitted`: SU2 job was accepted but the worker may not have started yet
+- `running`: SU2 job is currently executing
+- `converged`: coefficients are available and visualization is allowed
+- `failed`: the solver did not complete successfully; report the failure instead of calling visualization
 
 ### `POST /api/visualizations`
 
@@ -115,6 +123,7 @@ Allowed `plot_kind` values:
 - `pressure`
 
 Backend restrictions:
+- `POST /api/visualizations` only works after the solver job has `status: "converged"`
 - SU2 jobs do not support `polar` or `drag_polar`
 - NeuralFoil jobs do not support `field`, `mach`, or `pressure`
 
@@ -144,12 +153,17 @@ Important behavior:
 Use this when the user wants the whole sequence in one API call.
 
 Success output includes:
+- `status`
 - `job_id`
 - `geometry_id`
 - `mesh_id`
 - nested `geometry`, `mesh`, and `solver` payloads
 
-After success, call `POST /api/visualizations` with the returned `job_id`.
+Status behavior:
+- NeuralFoil usually returns `status: "converged"` with coefficients in the nested `solver` payload
+- SU2 returns `status: "submitted"` after generating geometry/mesh and submitting the background solver job
+
+After `status: "converged"`, call `POST /api/visualizations` with the returned `job_id`. If the response is `submitted` or `running`, poll `GET /api/solver/results/{job_id}` first.
 
 ## HTTP Artifact Endpoints
 
@@ -215,9 +229,9 @@ Then send the downloaded image file through an available file-transfer method in
 }
 ```
 
-2. Read `job_id` from the success response.
+2. Read `status` and `job_id` from the response. If status is `submitted` or `running`, poll `GET /api/solver/results/{job_id}` until status is `converged` or `failed`.
 
-3. Call `POST /api/visualizations`:
+3. After status is `converged`, call `POST /api/visualizations`:
 
 ```json
 {
@@ -234,6 +248,8 @@ Then send the downloaded image file through an available file-transfer method in
 ## Pitfalls
 
 - Do not guess `geometry_id`, `mesh_id`, `artifact_id`, or `job_id`.
+- Do not call visualization for a job whose status is `submitted`, `running`, or `failed`.
+- Do not treat an SU2 `submitted` response as final CFD results; poll `GET /api/solver/results/{job_id}`.
 - Do not ask `visualize_cfd_results` for SU2 polar plots.
 - Do not ask NeuralFoil jobs for `field`, `mach`, or `pressure`.
 - Do not expect inline image data from `POST /api/visualizations`.

@@ -163,6 +163,12 @@ def visualize_cfd_results(
     if resolved_job_id is None or job is None:
         return _error_response(f"job not found: {job_id}.")
 
+    if job.get("status") != "converged":
+        return _error_response(
+            f"job {resolved_job_id} is not ready for visualization "
+            f"(status={job.get('status', 'unknown')})."
+        )
+
     if job.get("solver_backend") == "su2" and plot_kind in {"polar", "drag_polar"}:
         return _error_response(
             "SU2 visualization does not run polar sweeps yet. Use plot_kind='cp', "
