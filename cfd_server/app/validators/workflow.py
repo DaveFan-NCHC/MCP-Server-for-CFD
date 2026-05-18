@@ -11,6 +11,8 @@ from cfd_server.models.workflow import (
     AirfoilGeometryParams,
     AirfoilWorkflowPayload,
     AirfoilWorkflowParams,
+    CheckSolverResultsPayload,
+    CheckSolverResultsParams,
     GeometryMetadataModel,
     MeshGenerationPayload,
     MeshGenerationParams,
@@ -68,6 +70,12 @@ def validate_run_airfoil_workflow_inputs(
     return _build_model(AirfoilWorkflowParams, _payload_data(payload))
 
 
+def validate_check_solver_results_inputs(
+    payload: CheckSolverResultsPayload | Mapping[str, Any],
+) -> tuple[CheckSolverResultsParams | None, dict[str, Any] | None]:
+    return _build_model(CheckSolverResultsParams, _payload_data(payload))
+
+
 def validate_geometry_metadata(
     metadata: dict[str, Any],
     *,
@@ -115,6 +123,7 @@ __all__ = [
     "validate_generate_airfoil_geometry_inputs",
     "validate_geometry_metadata",
     "validate_mesh_metadata",
+    "validate_check_solver_results_inputs",
     "validate_run_airfoil_workflow_inputs",
     "validate_run_cfd_solver_inputs",
 ]

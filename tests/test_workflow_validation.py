@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from cfd_server.app.validators.workflow import (
+    validate_check_solver_results_inputs,
     validate_generate_2d_mesh_inputs,
     validate_generate_airfoil_geometry_inputs,
     validate_geometry_metadata,
@@ -218,4 +219,17 @@ def test_validate_mesh_metadata_rejects_invalid_chord_length() -> None:
     assert error == {
         "status": "error",
         "message": "Invalid mesh metadata: chord_length must be > 0.0.",
+    }
+
+
+def test_validate_check_solver_results_inputs_rejects_blank_job_id() -> None:
+    validated, error = validate_check_solver_results_inputs({"job_id": "  "})
+
+    assert validated is None
+    assert error == {
+        "status": "error",
+        "message": (
+            "job_id is required. Pass the exact job_id returned by "
+            "run_cfd_solver or run_airfoil_workflow."
+        ),
     }

@@ -1,4 +1,5 @@
 from .workflow import (
+    validate_check_solver_results_inputs,
     validate_generate_2d_mesh_inputs,
     validate_generate_airfoil_geometry_inputs,
     validate_geometry_metadata,
@@ -9,6 +10,7 @@ from .workflow import (
 from .visualization import validate_visualize_cfd_results_inputs
 
 __all__ = [
+    "validate_check_solver_results_inputs",
     "validate_generate_2d_mesh_inputs",
     "validate_generate_airfoil_geometry_inputs",
     "validate_geometry_metadata",

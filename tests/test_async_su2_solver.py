@@ -12,7 +12,7 @@ from cfd_server.core.storage import (
     register_mesh,
     write_json,
 )
-from cfd_server.models.workflow import SolverRunParams
+from cfd_server.models.workflow import CheckSolverResultsParams, SolverRunParams
 
 
 def _register_su2_mesh() -> str:
@@ -72,25 +72,29 @@ def test_su2_solver_submission_runs_in_background(monkeypatch) -> None:
         )
     )
 
-    assert submitted["status"] == "submitted"
-    assert submitted["job_id"]
-    assert submitted["is_converged"] is False
+    assert submitted.status == "submitted"
+    assert submitted.job_id
+    assert submitted.is_converged is False
     assert started.wait(timeout=5)
 
-    running = workflow_service.check_solver_results(submitted["job_id"])
-    assert running["status"] == "running"
-    assert running["is_converged"] is False
-    assert "cl" not in running
+    running = workflow_service.check_solver_results(
+        CheckSolverResultsParams(job_id=submitted.job_id)
+    )
+    assert running.status == "running"
+    assert running.is_converged is False
+    assert running.cl is None
 
     release.set()
     for _ in range(50):
-        completed = workflow_service.check_solver_results(submitted["job_id"])
-        if completed["status"] == "converged":
+        completed = workflow_service.check_solver_results(
+            CheckSolverResultsParams(job_id=submitted.job_id)
+        )
+        if completed.status == "converged":
             break
         time.sleep(0.05)
 
-    assert completed["status"] == "converged"
-    assert completed["is_converged"] is True
-    assert completed["cl"] == 0.42
-    assert completed["cd"] == 0.012
-    assert completed["cm"] == -0.03
+    assert completed.status == "converged"
+    assert completed.is_converged is True
+    assert completed.cl == 0.42
+    assert completed.cd == 0.012
+    assert completed.cm == -0.03

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -123,6 +123,13 @@ def _validate_member(value: Any, name: str, allowed: set[str]) -> str:
     if validation_error:
         raise _validation_error(validation_error)
     return str(parsed)
+
+
+def _validate_required_string(value: Any, name: str, *, message: str | None = None) -> str:
+    parsed = str(value).strip()
+    if not parsed:
+        raise _validation_error(message or f"{name} is required.")
+    return parsed
 
 
 def _effective_neuralfoil_mach(
@@ -599,6 +606,24 @@ class AirfoilWorkflowParams(AirfoilWorkflowPayload):
         )
 
 
+class CheckSolverResultsPayload(WorkflowModel):
+    job_id: str
+
+
+class CheckSolverResultsParams(CheckSolverResultsPayload):
+    @field_validator("job_id", mode="before")
+    @classmethod
+    def _normalize_job_id(cls, value: Any) -> str:
+        return _validate_required_string(
+            value,
+            "job_id",
+            message=(
+                "job_id is required. Pass the exact job_id returned by "
+                "run_cfd_solver or run_airfoil_workflow."
+            ),
+        )
+
+
 class GeometryMetadataModel(WorkflowModel):
     naca_code: str
     chord_length: float
@@ -629,15 +654,127 @@ class MeshMetadataModel(WorkflowModel):
         return _validate_positive_float(value, "chord_length")
 
 
+class WorkflowErrorResponse(WorkflowModel):
+    status: Literal["error"] = "error"
+    message: str
+    hint: str | None = None
+    expected_mesh_suffix: str | None = None
+    solver_backend: str | None = None
+    mesh_stats: dict[str, Any] | None = None
+
+
+class AirfoilGeometryResponse(WorkflowModel):
+    status: Literal["success"] = "success"
+    geometry_id: str
+    naca_code: str
+    chord_length: float
+    n_points: int
+    n_points_per_side: int
+    normalized: bool
+
+
+class MeshGenerationResponse(WorkflowModel):
+    status: Literal["success"] = "success"
+    mesh_id: str
+    geometry_id: str
+    naca_code: str
+    chord_length: float
+    domain_size: float
+    wake_length: float
+    mesh_density: str
+    mesh_format: str
+    mesh_generator: str
+    surface_points: int
+    boundary_layer_layers: int
+    first_cell_height: float | None = None
+    resolved_first_cell_height: float | None = None
+    first_cell_height_source: str | None = None
+    growth_rate: float
+    target_y_plus: float | None = None
+    reference_reynolds_number: float | None = None
+    total_cells: int
+    quality_report: str
+    solver_effective: bool
+    note: str
+    has_mesh_preview: bool
+    mesh_stats: dict[str, Any] | None = None
+    mesh_image_error: str | None = None
+
+
+class SolverResponse(WorkflowModel):
+    status: Literal["converged", "submitted", "running", "failed", "error", "unknown"]
+    job_id: str | None = None
+    is_converged: bool | None = None
+    simulation_model: str | None = None
+    solver_backend: str | None = None
+    mesh_solver_effective: bool | None = None
+    message: str | None = None
+    hint: str | None = None
+    expected_mesh_suffix: str | None = None
+    reynolds: float | None = None
+    reynolds_source: str | None = None
+    mach: float | None = None
+    mach_source: str | None = None
+    n_crit: float | None = None
+    xtr_upper: float | None = None
+    xtr_lower: float | None = None
+    model_size: str | None = None
+    include_360_deg_effects: bool | None = None
+    turbulence_model: str | None = None
+    cfl_number: float | None = None
+    low_mach_prec: bool | None = None
+    convergence_residual: float | None = None
+    next_step: str | None = None
+    created_at: str | None = None
+    started_at: str | None = None
+    completed_at: str | None = None
+    updated_at: str | None = None
+    note: str | None = None
+    cl: float | None = None
+    cd: float | None = None
+    cm: float | None = None
+    cpmin: float | None = None
+    transition_top_x_over_c: float | None = None
+    transition_bot_x_over_c: float | None = None
+    solver_error: dict[str, Any] | None = None
+
+
+class WorkflowRunResponse(WorkflowModel):
+    status: Literal["converged", "submitted", "running", "error"]
+    workflow: str | None = None
+    job_id: str | None = None
+    geometry_id: str | None = None
+    mesh_id: str | None = None
+    solver_backend: str | None = None
+    failed_step: str | None = None
+    geometry: AirfoilGeometryResponse | WorkflowErrorResponse | None = None
+    mesh: MeshGenerationResponse | WorkflowErrorResponse | None = None
+    solver: SolverResponse | None = None
+    next_step: str | None = None
+
+
+GeometryServiceResponse = AirfoilGeometryResponse | WorkflowErrorResponse
+MeshServiceResponse = MeshGenerationResponse | WorkflowErrorResponse
+
+
 __all__ = [
+    "AirfoilGeometryResponse",
     "AirfoilGeometryPayload",
     "AirfoilGeometryParams",
+    "GeometryServiceResponse",
     "AirfoilWorkflowPayload",
     "AirfoilWorkflowParams",
+    "CheckSolverResultsPayload",
+    "CheckSolverResultsParams",
     "GeometryMetadataModel",
+    "MeshGenerationResponse",
     "MeshGenerationPayload",
     "MeshGenerationParams",
+    "MeshServiceResponse",
     "MeshMetadataModel",
+    "SolverResponse",
     "SolverRunPayload",
     "SolverRunParams",
+    "WorkflowErrorResponse",
+    "WorkflowRunResponse",
 ]

@@ -34,9 +34,17 @@ from cfd_server.app.validators.workflow import (
 )
 from cfd_server.models.workflow import (
     AirfoilGeometryParams,
+    AirfoilGeometryResponse,
     AirfoilWorkflowParams,
+    CheckSolverResultsParams,
+    GeometryServiceResponse,
     MeshGenerationParams,
+    MeshGenerationResponse,
+    MeshServiceResponse,
+    SolverResponse,
     SolverRunParams,
+    WorkflowErrorResponse,
+    WorkflowRunResponse,
 )
 from cfd_server.mesh.gmsh import GmshMeshSettings, generate_su2_mesh
 from cfd_server.solvers.neuralfoil import (
@@ -58,13 +66,29 @@ from cfd_server.core.storage import (
     write_json,
 )
 from cfd_server.solvers.su2 import SU2Settings, run_su2_case
-from cfd_server.core.validation import error
 
 _SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cfd-solver")
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _workflow_error(
+    message: str,
+    *,
+    hint: str | None = None,
+    expected_mesh_suffix: str | None = None,
+    solver_backend: str | None = None,
+    mesh_stats: dict | None = None,
+) -> WorkflowErrorResponse:
+    return WorkflowErrorResponse(
+        message=message,
+        hint=hint,
+        expected_mesh_suffix=expected_mesh_suffix,
+        solver_backend=solver_backend,
+        mesh_stats=mesh_stats,
+    )
 
 
 def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> dict:
@@ -86,7 +110,7 @@ def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> 
     return result
 
 
-def _public_mesh_result(metadata: dict) -> dict:
+def _public_mesh_result(metadata: dict) -> MeshGenerationResponse:
     public = dict(metadata)
     for key in (
         "mesh_file",
@@ -99,14 +123,14 @@ def _public_mesh_result(metadata: dict) -> dict:
     ):
         public.pop(key, None)
     public["has_mesh_preview"] = bool(metadata.get("mesh_image_file"))
-    return public
+    return MeshGenerationResponse.model_validate(public)
 
 
-def _generate_airfoil_geometry(params: AirfoilGeometryParams) -> dict:
+def _generate_airfoil_geometry(params: AirfoilGeometryParams) -> GeometryServiceResponse:
     try:
         af = asb.Airfoil(name=f"naca{params.naca_code}")
         if af.coordinates is None:
-            return error(
+            return _workflow_error(
                 f"NACA {params.naca_code} is not available from the current geometry backend.",
                 hint=(
                     "Use a supported 4/5-digit code such as '0012', '2412', "
@@ -127,27 +151,26 @@ def _generate_airfoil_geometry(params: AirfoilGeometryParams) -> dict:
             for x, y in coords:
                 f.write(f"{x:.6f} {y:.6f}\n")
 
-        result = {
-            "status": "success",
-            "geometry_id": geometry_id,
-            "naca_code": params.naca_code,
-            "chord_length": params.chord_length,
-            "n_points": len(coords),
-            "n_points_per_side": params.n_points_per_side,
-            "normalized": params.normalize_geometry,
-        }
-        metadata = {**result, "file_path": str(dat_path)}
+        result = AirfoilGeometryResponse(
+            geometry_id=geometry_id,
+            naca_code=params.naca_code,
+            chord_length=params.chord_length,
+            n_points=len(coords),
+            n_points_per_side=params.n_points_per_side,
+            normalized=params.normalize_geometry,
+        )
+        metadata = {**result.model_dump(), "file_path": str(dat_path)}
         write_json(out_dir / "geometry.json", metadata)
         register_geometry(geometry_id, dat_path)
         return result
     except Exception as e:
-        return error(str(e))
+        return _workflow_error(str(e))
 
 
-def _generate_2d_mesh(params: MeshGenerationParams) -> dict:
+def _generate_2d_mesh(params: MeshGenerationParams) -> MeshServiceResponse:
     geom_path = resolve_geometry_path(params.geometry_id)
     if geom_path is None:
-        return error(
+        return _workflow_error(
             f"Geometry not found: {params.geometry_id}",
             hint=(
                 "Call generate_airfoil_geometry first, then pass its geometry_id. "
@@ -162,7 +185,7 @@ def _generate_2d_mesh(params: MeshGenerationParams) -> dict:
         source_name=geom_path.name,
     )
     if error_response:
-        return error_response
+        return WorkflowErrorResponse.model_validate(error_response)
 
     mesh_id = f"mesh_{uuid.uuid4().hex[:12]}"
     mesh_dir = WORKSPACE / "meshes" / mesh_id
@@ -189,7 +212,7 @@ def _generate_2d_mesh(params: MeshGenerationParams) -> dict:
             settings=settings,
         )
         if mesh_result.get("status") != "success":
-            return _without_internal_paths(mesh_result)
+            return WorkflowErrorResponse.model_validate(_without_internal_paths(mesh_result))
 
         result = {
             "status": "success",
@@ -282,7 +305,7 @@ def _generate_2d_mesh(params: MeshGenerationParams) -> dict:
     return _public_mesh_result(result)
 
 
-def _run_cfd_solver(params: SolverRunParams) -> dict:
+def _run_cfd_solver(params: SolverRunParams) -> SolverResponse:
     if params.solver_backend == "su2":
         mesh_path = resolve_mesh_path(params.mesh_id, suffix=".su2")
     else:
@@ -291,8 +314,9 @@ def _run_cfd_solver(params: SolverRunParams) -> dict:
             mesh_path = resolve_mesh_path(params.mesh_id, suffix=".su2")
     if mesh_path is None:
         expected = ".su2" if params.solver_backend == "su2" else ".msh or .su2"
-        return error(
-            f"Mesh not found: {params.mesh_id}",
+        return SolverResponse(
+            status="error",
+            message=f"Mesh not found: {params.mesh_id}",
             expected_mesh_suffix=expected,
             solver_backend=params.solver_backend,
             hint=(
@@ -304,14 +328,17 @@ def _run_cfd_solver(params: SolverRunParams) -> dict:
 
     mesh_meta = mesh_metadata(mesh_path)
     if mesh_meta is None:
-        return error(
-            "Mesh metadata not found. A mesh must have a sibling metadata JSON file "
-            "or exactly one sibling NACA .dat geometry file."
+        return SolverResponse(
+            status="error",
+            message=(
+                "Mesh metadata not found. A mesh must have a sibling metadata JSON file "
+                "or exactly one sibling NACA .dat geometry file."
+            ),
         )
 
     validated_mesh_meta, error_response = validate_mesh_metadata(mesh_meta)
     if error_response:
-        return error_response
+        return SolverResponse.model_validate(error_response)
 
     reynolds_source = "input" if params.reynolds_number is not None else "computed"
     reynolds = (
@@ -363,7 +390,7 @@ def _run_cfd_solver(params: SolverRunParams) -> dict:
             settings,
         )
     except Exception as e:
-        return error(f"NeuralFoil failed: {e}")
+        return SolverResponse(status="error", message=f"NeuralFoil failed: {e}")
 
     job_id = uuid.uuid4().hex[:12]
     work_dir = WORKSPACE / f"job_{job_id}"
@@ -411,26 +438,26 @@ def _run_cfd_solver(params: SolverRunParams) -> dict:
     }
     store_job(job_id, job)
 
-    return {
-        "status": "converged",
-        "job_id": job_id,
-        "is_converged": True,
-        "simulation_model": job["simulation_model"],
-        "solver_backend": "neuralfoil",
-        "mesh_solver_effective": False,
-        "cl": job["cl"],
-        "cd": job["cd"],
-        "cm": job["cm"],
-        "reynolds": reynolds,
-        "reynolds_source": reynolds_source,
-        "mach": mach_value,
-        "mach_source": mach_source,
-        "n_crit": params.n_crit,
-        "xtr_upper": params.xtr_upper,
-        "xtr_lower": params.xtr_lower,
-        "model_size": params.model_size,
-        "include_360_deg_effects": params.include_360_deg_effects,
-    }
+    return SolverResponse(
+        status="converged",
+        job_id=job_id,
+        is_converged=True,
+        simulation_model=job["simulation_model"],
+        solver_backend="neuralfoil",
+        mesh_solver_effective=False,
+        cl=job["cl"],
+        cd=job["cd"],
+        cm=job["cm"],
+        reynolds=reynolds,
+        reynolds_source=reynolds_source,
+        mach=mach_value,
+        mach_source=mach_source,
+        n_crit=params.n_crit,
+        xtr_upper=params.xtr_upper,
+        xtr_lower=params.xtr_lower,
+        model_size=params.model_size,
+        include_360_deg_effects=params.include_360_deg_effects,
+    )
 
 
 def _without_internal_paths(payload: dict) -> dict:
@@ -558,7 +585,7 @@ def _submit_su2_job(
     low_mach_prec: bool,
     convergence_residual: float,
     su2_timeout_seconds: int,
-) -> dict:
+) -> SolverResponse:
     job_id = uuid.uuid4().hex[:12]
     work_dir = WORKSPACE / f"job_{job_id}"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -624,159 +651,145 @@ def _submit_su2_job(
         settings=su2_settings,
     )
 
-    return {
-        "status": "submitted",
-        "job_id": job_id,
-        "is_converged": False,
-        "simulation_model": "SU2",
-        "solver_backend": "su2",
-        "mesh_solver_effective": True,
-        "message": job["message"],
-        "reynolds": reynolds,
-        "reynolds_source": reynolds_source,
-        "mach": mach_value,
-        "mach_source": mach_source,
-        "turbulence_model": turbulence_model,
-        "cfl_number": cfl_number,
-        "low_mach_prec": bool(low_mach_prec),
-        "convergence_residual": convergence_residual,
-        "next_step": "Poll check_solver_results with this job_id until status is converged or failed.",
-    }
+    return SolverResponse(
+        status="submitted",
+        job_id=job_id,
+        is_converged=False,
+        simulation_model="SU2",
+        solver_backend="su2",
+        mesh_solver_effective=True,
+        message=job["message"],
+        reynolds=reynolds,
+        reynolds_source=reynolds_source,
+        mach=mach_value,
+        mach_source=mach_source,
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        low_mach_prec=bool(low_mach_prec),
+        convergence_residual=convergence_residual,
+        next_step="Poll check_solver_results with this job_id until status is converged or failed.",
+    )
 
 
-def generate_airfoil_geometry(params: AirfoilGeometryParams) -> dict:
+def generate_airfoil_geometry(params: AirfoilGeometryParams) -> GeometryServiceResponse:
     """Generate NACA airfoil geometry from validated workflow parameters."""
     return _generate_airfoil_geometry(params)
 
 
-def generate_2d_mesh(params: MeshGenerationParams) -> dict:
+def generate_2d_mesh(params: MeshGenerationParams) -> MeshServiceResponse:
     """Generate a 2D airfoil mesh from validated workflow parameters."""
     return _generate_2d_mesh(params)
 
 
-def run_cfd_solver(params: SolverRunParams) -> dict:
+def run_cfd_solver(params: SolverRunParams) -> SolverResponse:
     """Run a CFD backend from validated workflow parameters."""
     return _run_cfd_solver(params)
 
 
-def run_airfoil_workflow(params: AirfoilWorkflowParams) -> dict:
+def run_airfoil_workflow(params: AirfoilWorkflowParams) -> WorkflowRunResponse:
     """Run geometry, mesh generation, and solver from validated workflow parameters."""
     geometry = _generate_airfoil_geometry(params.to_geometry_params())
-    if geometry.get("status") != "success":
-        return {
-            "status": "error",
-            "failed_step": "generate_airfoil_geometry",
-            "geometry": geometry,
-        }
+    if geometry.status != "success":
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="generate_airfoil_geometry",
+            geometry=geometry,
+        )
 
-    mesh = _generate_2d_mesh(params.to_mesh_params(geometry_id=geometry["geometry_id"]))
-    if mesh.get("status") != "success":
-        return {
-            "status": "error",
-            "failed_step": "generate_2d_mesh",
-            "geometry": geometry,
-            "mesh": mesh,
-        }
+    mesh = _generate_2d_mesh(params.to_mesh_params(geometry_id=geometry.geometry_id))
+    if mesh.status != "success":
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="generate_2d_mesh",
+            geometry=geometry,
+            mesh=mesh,
+        )
 
-    solver = _run_cfd_solver(params.to_solver_params(mesh_id=mesh["mesh_id"]))
-    if solver.get("status") not in {"converged", "submitted", "running"}:
-        return {
-            "status": "error",
-            "failed_step": "run_cfd_solver",
-            "geometry": geometry,
-            "mesh": mesh,
-            "solver": solver,
-        }
+    solver = _run_cfd_solver(params.to_solver_params(mesh_id=mesh.mesh_id))
+    if solver.status not in {"converged", "submitted", "running"}:
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="run_cfd_solver",
+            geometry=geometry,
+            mesh=mesh,
+            solver=solver,
+        )
 
     next_step = (
         "Poll check_solver_results with this job_id until status is converged or failed."
-        if solver.get("status") in {"submitted", "running"}
+        if solver.status in {"submitted", "running"}
         else (
             "Call visualize_cfd_results with this job_id. Use plot_kind='dashboard' "
             "for a complete first visualization."
         )
     )
-    return {
-        "status": solver["status"],
-        "workflow": "generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
-        "job_id": solver["job_id"],
-        "geometry_id": geometry["geometry_id"],
-        "mesh_id": mesh["mesh_id"],
-        "solver_backend": params.solver_backend,
-        "geometry": geometry,
-        "mesh": mesh,
-        "solver": solver,
-        "next_step": next_step,
-    }
+    return WorkflowRunResponse(
+        status=solver.status,
+        workflow="generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
+        job_id=solver.job_id,
+        geometry_id=geometry.geometry_id,
+        mesh_id=mesh.mesh_id,
+        solver_backend=params.solver_backend,
+        geometry=geometry,
+        mesh=mesh,
+        solver=solver,
+        next_step=next_step,
+    )
 
 
-def check_solver_results(job_id: str = "") -> dict:
+def check_solver_results(params: CheckSolverResultsParams) -> SolverResponse:
     """Check solver status and retrieve aerodynamic coefficients.
 
     Args:
-        job_id: Exact job id returned by `run_cfd_solver` or `run_airfoil_workflow`.
+        params: Validated solver-result lookup parameters.
+            `job_id` must be the exact id returned by `run_cfd_solver`
+            or `run_airfoil_workflow`.
             This is required; the server does not choose a job automatically.
     """
-    if not str(job_id).strip():
-        return {
-            "status": "failed",
-            "message": "job_id is required. Pass the exact job_id returned by run_cfd_solver or run_airfoil_workflow.",
-        }
-
-    resolved_job_id, job = resolve_job(job_id)
+    resolved_job_id, job = resolve_job(params.job_id)
     if resolved_job_id is None or job is None:
-        return {
-            "status": "failed",
-            "message": f"Job not found: {job_id}",
-        }
+        return SolverResponse(status="failed", message=f"Job not found: {params.job_id}")
 
-    result = {
-        "job_id": resolved_job_id,
-        "status": job.get("status", "unknown"),
-        "is_converged": bool(job.get("is_converged", False)),
-        "simulation_model": job.get("simulation_model", "NeuralFoil surrogate"),
-        "solver_backend": job.get("solver_backend", "neuralfoil"),
-        "mesh_solver_effective": job.get("mesh_solver_effective", False),
-        "message": job.get("message"),
-        "reynolds": job.get("reynolds"),
-        "reynolds_source": job.get("reynolds_source", "computed"),
-        "mach": job.get("mach"),
-        "mach_source": job.get("mach_source", "computed"),
-        "n_crit": job.get("n_crit", DEFAULT_N_CRIT),
-        "xtr_upper": job.get("xtr_upper", DEFAULT_XTR_UPPER),
-        "xtr_lower": job.get("xtr_lower", DEFAULT_XTR_LOWER),
-        "model_size": job.get("model_size", DEFAULT_MODEL_SIZE),
-        "include_360_deg_effects": job.get(
+    result = SolverResponse(
+        job_id=resolved_job_id,
+        status=job.get("status", "unknown"),
+        is_converged=bool(job.get("is_converged", False)),
+        simulation_model=job.get("simulation_model", "NeuralFoil surrogate"),
+        solver_backend=job.get("solver_backend", "neuralfoil"),
+        mesh_solver_effective=job.get("mesh_solver_effective", False),
+        message=job.get("message"),
+        reynolds=job.get("reynolds"),
+        reynolds_source=job.get("reynolds_source", "computed"),
+        mach=job.get("mach"),
+        mach_source=job.get("mach_source", "computed"),
+        n_crit=job.get("n_crit", DEFAULT_N_CRIT),
+        xtr_upper=job.get("xtr_upper", DEFAULT_XTR_UPPER),
+        xtr_lower=job.get("xtr_lower", DEFAULT_XTR_LOWER),
+        model_size=job.get("model_size", DEFAULT_MODEL_SIZE),
+        include_360_deg_effects=job.get(
             "include_360_deg_effects",
             DEFAULT_INCLUDE_360_DEG_EFFECTS,
         ),
-        "turbulence_model": job.get("turbulence_model"),
-        "cfl_number": job.get("cfl_number"),
-        "convergence_residual": job.get("convergence_residual"),
-        "created_at": job.get("created_at"),
-        "started_at": job.get("started_at"),
-        "completed_at": job.get("completed_at"),
-        "updated_at": job.get("updated_at"),
-        "note": job.get("note"),
-    }
-    if job.get("status") == "failed" and job.get("solver_error"):
-        result["solver_error"] = job["solver_error"]
-    if job.get("status") != "converged":
-        result["next_step"] = (
+        turbulence_model=job.get("turbulence_model"),
+        cfl_number=job.get("cfl_number"),
+        low_mach_prec=job.get("low_mach_prec"),
+        convergence_residual=job.get("convergence_residual"),
+        created_at=job.get("created_at"),
+        started_at=job.get("started_at"),
+        completed_at=job.get("completed_at"),
+        updated_at=job.get("updated_at"),
+        note=job.get("note"),
+        solver_error=job.get("solver_error") if job.get("status") == "failed" else None,
+        next_step=(
             "Poll this endpoint again while status is submitted or running."
             if job.get("status") in {"submitted", "running"}
             else None
-        )
-        return result
-
-    result.update(
-        {
-            "cl": job["cl"],
-            "cd": job["cd"],
-            "cm": job["cm"],
-            "cpmin": job["cpmin"],
-            "transition_top_x_over_c": job["top_xtr"],
-            "transition_bot_x_over_c": job["bot_xtr"],
-        }
+        ),
+        cl=job.get("cl"),
+        cd=job.get("cd"),
+        cm=job.get("cm"),
+        cpmin=job.get("cpmin"),
+        transition_top_x_over_c=job.get("top_xtr"),
+        transition_bot_x_over_c=job.get("bot_xtr"),
     )
     return result
