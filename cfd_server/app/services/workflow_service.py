@@ -27,13 +27,17 @@ from cfd_server.core.config import (
     DEFAULT_N_CRIT,
     DEFAULT_XTR_LOWER,
     DEFAULT_XTR_UPPER,
-    MAX_SURROGATE_MACH,
     MESH_CELL_COUNTS,
-    MESH_FORMATS,
-    MODEL_SIZES,
     SPEED_OF_SOUND,
-    SOLVER_BACKENDS,
     WORKSPACE,
+)
+from cfd_server.app.validators.workflow import (
+    validate_generate_2d_mesh_inputs,
+    validate_generate_airfoil_geometry_inputs,
+    validate_geometry_metadata,
+    validate_mesh_metadata,
+    validate_run_airfoil_workflow_inputs,
+    validate_run_cfd_solver_inputs,
 )
 from cfd_server.mesh.gmsh import GmshMeshSettings, generate_su2_mesh
 from cfd_server.solvers.neuralfoil import (
@@ -49,24 +53,13 @@ from cfd_server.core.storage import (
     register_geometry,
     register_mesh,
     resolve_geometry_path,
-    resolve_in_workspace,
     resolve_job,
     resolve_mesh_path,
     store_job,
     write_json,
 )
 from cfd_server.solvers.su2 import SU2Settings, run_su2_case
-from cfd_server.core.validation import (
-    error,
-    finite_float,
-    fraction,
-    int_in_range,
-    member,
-    normalize_naca_code,
-    optional_positive_float,
-    positive_float,
-    positive_int,
-)
+from cfd_server.core.validation import error
 
 _SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cfd-solver")
 
@@ -336,22 +329,19 @@ def generate_airfoil_geometry(
         n_points_per_side: Repaneled point count per surface.
         normalize_geometry: Normalize airfoil before scaling to chord_length.
     """
-    naca_code, validation_error = normalize_naca_code(naca_code)
-    if validation_error:
-        return error(validation_error)
-
-    chord_length, validation_error = positive_float(chord_length, "chord_length")
-    if validation_error:
-        return error(validation_error)
-
-    n_points_per_side, validation_error = int_in_range(
-        n_points_per_side,
-        "n_points_per_side",
-        min_value=20,
-        max_value=1000,
+    validated, error_response = validate_generate_airfoil_geometry_inputs(
+        naca_code=naca_code,
+        chord_length=chord_length,
+        n_points_per_side=n_points_per_side,
+        normalize_geometry=normalize_geometry,
     )
-    if validation_error:
-        return error(validation_error)
+    if error_response:
+        return error_response
+
+    naca_code = str(validated["naca_code"])
+    chord_length = float(validated["chord_length"])
+    n_points_per_side = int(validated["n_points_per_side"])
+    normalize_geometry = bool(validated["normalize_geometry"])
 
     try:
         af = asb.Airfoil(name=f"naca{naca_code}")
@@ -441,104 +431,51 @@ def generate_2d_mesh(
             ),
         )
 
-    domain_size, validation_error = positive_float(domain_size, "domain_size")
-    if validation_error:
-        return error(validation_error)
-
-    wake_length, validation_error = positive_float(wake_length, "wake_length")
-    if validation_error:
-        return error(validation_error)
-
-    surface_points, validation_error = int_in_range(
-        surface_points,
-        "surface_points",
-        min_value=20,
-        max_value=5000,
+    validated, error_response = validate_generate_2d_mesh_inputs(
+        geometry_id=geometry_id,
+        domain_size=domain_size,
+        mesh_density=mesh_density,
+        mesh_format=mesh_format,
+        wake_length=wake_length,
+        surface_points=surface_points,
+        boundary_layer_layers=boundary_layer_layers,
+        first_cell_height=first_cell_height,
+        growth_rate=growth_rate,
+        target_y_plus=target_y_plus,
+        reference_reynolds_number=reference_reynolds_number,
+        gmsh_timeout_seconds=gmsh_timeout_seconds,
     )
-    if validation_error:
-        return error(validation_error)
+    if error_response:
+        return error_response
 
-    boundary_layer_layers, validation_error = int_in_range(
-        boundary_layer_layers,
-        "boundary_layer_layers",
-        min_value=0,
-        max_value=500,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    first_cell_height, validation_error = optional_positive_float(
-        first_cell_height,
-        "first_cell_height",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    growth_rate, validation_error = finite_float(
-        growth_rate,
-        "growth_rate",
-        min_value=1.0,
-        min_inclusive=False,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    target_y_plus, validation_error = optional_positive_float(
-        target_y_plus,
-        "target_y_plus",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    reference_reynolds_number, validation_error = optional_positive_float(
-        reference_reynolds_number,
-        "reference_reynolds_number",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    if mesh_density not in MESH_CELL_COUNTS:
-        return error(f"mesh_density must be one of: {', '.join(MESH_CELL_COUNTS)}.")
-
-    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
-    if validation_error:
-        return error(validation_error)
-
-    gmsh_timeout_seconds, validation_error = positive_int(
-        gmsh_timeout_seconds,
-        "gmsh_timeout_seconds",
-    )
-    if validation_error:
-        return error(validation_error)
+    domain_size = float(validated["domain_size"])
+    mesh_density = str(validated["mesh_density"])
+    mesh_format = str(validated["mesh_format"])
+    wake_length = float(validated["wake_length"])
+    surface_points = int(validated["surface_points"])
+    boundary_layer_layers = int(validated["boundary_layer_layers"])
+    first_cell_height = validated["first_cell_height"]
+    growth_rate = float(validated["growth_rate"])
+    target_y_plus = validated["target_y_plus"]
+    reference_reynolds_number = validated["reference_reynolds_number"]
+    gmsh_timeout_seconds = int(validated["gmsh_timeout_seconds"])
 
     geom_meta = geometry_metadata(geom_path)
-    naca_code, validation_error = normalize_naca_code(geom_meta.get("naca_code", ""))
-    if validation_error:
-        return error(f"Could not infer a valid NACA code from {geom_path.name}.")
-
-    chord_length, validation_error = positive_float(
-        geom_meta.get("chord_length", 1.0),
-        "chord_length",
+    validated_geom_meta, error_response = validate_geometry_metadata(
+        geom_meta,
+        source_name=geom_path.name,
     )
-    if validation_error:
-        return error(f"Invalid geometry metadata: {validation_error}")
+    if error_response:
+        return error_response
+
+    naca_code = str(validated_geom_meta["naca_code"])
+    chord_length = float(validated_geom_meta["chord_length"])
 
     mesh_id = f"mesh_{uuid.uuid4().hex[:12]}"
     mesh_dir = WORKSPACE / "meshes" / mesh_id
     mesh_dir.mkdir(parents=True, exist_ok=True)
 
     if mesh_format == "su2":
-        if (
-            boundary_layer_layers > 0
-            and target_y_plus is not None
-            and first_cell_height is None
-            and reference_reynolds_number is None
-        ):
-            return error(
-                "target_y_plus requires reference_reynolds_number when "
-                "first_cell_height is not provided for a Gmsh boundary-layer mesh."
-            )
-
         settings = GmshMeshSettings(
             domain_size=domain_size,
             mesh_density=mesh_density,
@@ -713,13 +650,49 @@ def run_cfd_solver(
             Ignored by NeuralFoil.
         su2_timeout_seconds: Wall-clock timeout for `SU2_CFD`. Ignored by NeuralFoil.
     """
-    solver_backend, validation_error = member(
-        solver_backend,
-        "solver_backend",
-        SOLVER_BACKENDS,
+    validated, error_response = validate_run_cfd_solver_inputs(
+        mesh_id=mesh_id,
+        velocity=velocity,
+        angle_of_attack=angle_of_attack,
+        max_iterations=max_iterations,
+        solver_backend=solver_backend,
+        reynolds_number=reynolds_number,
+        mach=mach,
+        kinematic_viscosity=kinematic_viscosity,
+        speed_of_sound=speed_of_sound,
+        n_crit=n_crit,
+        xtr_upper=xtr_upper,
+        xtr_lower=xtr_lower,
+        model_size=model_size,
+        include_360_deg_effects=include_360_deg_effects,
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        low_mach_prec=low_mach_prec,
+        convergence_residual=convergence_residual,
+        su2_timeout_seconds=su2_timeout_seconds,
     )
-    if validation_error:
-        return error(validation_error)
+    if error_response:
+        return error_response
+
+    mesh_id = str(validated["mesh_id"])
+    velocity = float(validated["velocity"])
+    angle_of_attack = float(validated["angle_of_attack"])
+    max_iterations = int(validated["max_iterations"])
+    solver_backend = str(validated["solver_backend"])
+    reynolds_number = validated["reynolds_number"]
+    mach = validated["mach"]
+    kinematic_viscosity = float(validated["kinematic_viscosity"])
+    speed_of_sound = float(validated["speed_of_sound"])
+    n_crit = float(validated["n_crit"])
+    xtr_upper = float(validated["xtr_upper"])
+    xtr_lower = float(validated["xtr_lower"])
+    model_size = str(validated["model_size"])
+    include_360_deg_effects = bool(validated["include_360_deg_effects"])
+    turbulence_model = str(validated["turbulence_model"])
+    cfl_number = float(validated["cfl_number"])
+    low_mach_prec = bool(validated["low_mach_prec"])
+    convergence_residual = float(validated["convergence_residual"])
+    su2_timeout_seconds = int(validated["su2_timeout_seconds"])
 
     if solver_backend == "su2":
         mesh_path = resolve_mesh_path(mesh_id, suffix=".su2")
@@ -740,96 +713,6 @@ def run_cfd_solver(
             ),
         )
 
-    velocity, validation_error = positive_float(velocity, "velocity")
-    if validation_error:
-        return error(validation_error)
-
-    angle_of_attack, validation_error = finite_float(
-        angle_of_attack,
-        "angle_of_attack",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    _, validation_error = positive_int(max_iterations, "max_iterations")
-    if validation_error:
-        return error(validation_error)
-
-    turbulence_model, validation_error = member(
-        turbulence_model,
-        "turbulence_model",
-        {"euler", "navier_stokes", "rans"},
-    )
-    if validation_error:
-        return error(validation_error)
-    turbulence_model = turbulence_model.upper()
-
-    cfl_number, validation_error = positive_float(cfl_number, "cfl_number")
-    if validation_error:
-        return error(validation_error)
-
-    convergence_residual, validation_error = finite_float(
-        convergence_residual,
-        "convergence_residual",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    su2_timeout_seconds, validation_error = positive_int(
-        su2_timeout_seconds,
-        "su2_timeout_seconds",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    reynolds_number, validation_error = optional_positive_float(
-        reynolds_number,
-        "reynolds_number",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    if mach is not None:
-        if solver_backend == "neuralfoil":
-            mach, validation_error = finite_float(
-                mach,
-                "mach",
-                min_value=0.0,
-                max_value=MAX_SURROGATE_MACH,
-                max_inclusive=False,
-            )
-        else:
-            mach, validation_error = finite_float(mach, "mach", min_value=0.0)
-        if validation_error:
-            return error(validation_error)
-
-    kinematic_viscosity, validation_error = positive_float(
-        kinematic_viscosity,
-        "kinematic_viscosity",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    speed_of_sound, validation_error = positive_float(speed_of_sound, "speed_of_sound")
-    if validation_error:
-        return error(validation_error)
-
-    n_crit, validation_error = positive_float(n_crit, "n_crit")
-    if validation_error:
-        return error(validation_error)
-
-    xtr_upper, validation_error = fraction(xtr_upper, "xtr_upper")
-    if validation_error:
-        return error(validation_error)
-
-    xtr_lower, validation_error = fraction(xtr_lower, "xtr_lower")
-    if validation_error:
-        return error(validation_error)
-
-    model_size, validation_error = member(model_size, "model_size", MODEL_SIZES)
-    if validation_error:
-        return error(validation_error)
-
     mesh_meta = mesh_metadata(mesh_path)
     if mesh_meta is None:
         return error(
@@ -837,16 +720,12 @@ def run_cfd_solver(
             "or exactly one sibling NACA .dat geometry file."
         )
 
-    naca_code, validation_error = normalize_naca_code(mesh_meta.get("naca_code", ""))
-    if validation_error:
-        return error("Mesh metadata does not contain a valid NACA code.")
+    validated_mesh_meta, error_response = validate_mesh_metadata(mesh_meta)
+    if error_response:
+        return error_response
 
-    chord_length, validation_error = positive_float(
-        mesh_meta.get("chord_length", 1.0),
-        "chord_length",
-    )
-    if validation_error:
-        return error(f"Invalid mesh metadata: {validation_error}")
+    naca_code = str(validated_mesh_meta["naca_code"])
+    chord_length = float(validated_mesh_meta["chord_length"])
 
     reynolds_source = "input" if reynolds_number is not None else "computed"
     reynolds = (
@@ -856,11 +735,6 @@ def run_cfd_solver(
     )
     mach_source = "input" if mach is not None else "computed"
     mach_value = mach if mach is not None else velocity / speed_of_sound
-    if solver_backend == "neuralfoil" and mach_value >= MAX_SURROGATE_MACH:
-        return error(
-            "Mach is outside this NeuralFoil PoC's supported range: "
-            f"Mach must be < {MAX_SURROGATE_MACH:.1f} (got {mach_value:.3f})."
-        )
 
     if solver_backend == "su2":
         return _submit_su2_job(
@@ -1036,20 +910,63 @@ def run_airfoil_workflow(
         convergence_residual: SU2 convergence residual target.
         su2_timeout_seconds: Timeout for `SU2_CFD`.
     """
-    solver_backend, validation_error = member(
-        solver_backend,
-        "solver_backend",
-        SOLVER_BACKENDS,
+    validated, error_response = validate_run_airfoil_workflow_inputs(
+        naca_code=naca_code,
+        velocity=velocity,
+        angle_of_attack=angle_of_attack,
+        chord_length=chord_length,
+        n_points_per_side=n_points_per_side,
+        normalize_geometry=normalize_geometry,
+        mesh_density=mesh_density,
+        mesh_format=mesh_format,
+        domain_size=domain_size,
+        wake_length=wake_length,
+        surface_points=surface_points,
+        boundary_layer_layers=boundary_layer_layers,
+        first_cell_height=first_cell_height,
+        growth_rate=growth_rate,
+        target_y_plus=target_y_plus,
+        reference_reynolds_number=reference_reynolds_number,
+        gmsh_timeout_seconds=gmsh_timeout_seconds,
+        solver_backend=solver_backend,
+        reynolds_number=reynolds_number,
+        mach=mach,
+        max_iterations=max_iterations,
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        low_mach_prec=low_mach_prec,
+        convergence_residual=convergence_residual,
+        su2_timeout_seconds=su2_timeout_seconds,
     )
-    if validation_error:
-        return error(validation_error)
+    if error_response:
+        return error_response
 
-    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
-    if validation_error:
-        return error(validation_error)
-
-    if solver_backend == "su2" and mesh_format == "placeholder":
-        mesh_format = "su2"
+    naca_code = str(validated["naca_code"])
+    velocity = validated["velocity"]
+    angle_of_attack = validated["angle_of_attack"]
+    chord_length = validated["chord_length"]
+    n_points_per_side = validated["n_points_per_side"]
+    normalize_geometry = bool(validated["normalize_geometry"])
+    mesh_density = str(validated["mesh_density"])
+    mesh_format = str(validated["mesh_format"])
+    domain_size = validated["domain_size"]
+    wake_length = validated["wake_length"]
+    surface_points = validated["surface_points"]
+    boundary_layer_layers = validated["boundary_layer_layers"]
+    first_cell_height = validated["first_cell_height"]
+    growth_rate = validated["growth_rate"]
+    target_y_plus = validated["target_y_plus"]
+    reference_reynolds_number = validated["reference_reynolds_number"]
+    gmsh_timeout_seconds = validated["gmsh_timeout_seconds"]
+    solver_backend = str(validated["solver_backend"])
+    reynolds_number = validated["reynolds_number"]
+    mach = validated["mach"]
+    max_iterations = validated["max_iterations"]
+    turbulence_model = str(validated["turbulence_model"])
+    cfl_number = validated["cfl_number"]
+    low_mach_prec = bool(validated["low_mach_prec"])
+    convergence_residual = validated["convergence_residual"]
+    su2_timeout_seconds = validated["su2_timeout_seconds"]
 
     geometry = generate_airfoil_geometry(
         naca_code=naca_code,
