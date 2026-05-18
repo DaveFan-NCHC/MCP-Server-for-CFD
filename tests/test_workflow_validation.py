@@ -11,7 +11,7 @@ from cfd_server.app.validators.workflow import (
 
 
 def test_validate_generate_airfoil_geometry_inputs_rejects_invalid_naca() -> None:
-    validated, error = validate_generate_airfoil_geometry_inputs("63-412")
+    validated, error = validate_generate_airfoil_geometry_inputs({"naca_code": "63-412"})
 
     assert validated is None
     assert error == {
@@ -25,9 +25,11 @@ def test_validate_generate_airfoil_geometry_inputs_rejects_invalid_naca() -> Non
 
 def test_validate_generate_airfoil_geometry_inputs_rejects_out_of_range_points() -> None:
     validated, error = validate_generate_airfoil_geometry_inputs(
-        "0012",
-        chord_length=1.0,
-        n_points_per_side=10,
+        {
+            "naca_code": "0012",
+            "chord_length": 1.0,
+            "n_points_per_side": 10,
+        }
     )
 
     assert validated is None
@@ -39,8 +41,10 @@ def test_validate_generate_airfoil_geometry_inputs_rejects_out_of_range_points()
 
 def test_validate_generate_2d_mesh_inputs_rejects_invalid_mesh_density() -> None:
     validated, error = validate_generate_2d_mesh_inputs(
-        geometry_id="geom_123",
-        mesh_density="ultra",
+        {
+            "geometry_id": "geom_123",
+            "mesh_density": "ultra",
+        }
     )
 
     assert validated is None
@@ -52,8 +56,10 @@ def test_validate_generate_2d_mesh_inputs_rejects_invalid_mesh_density() -> None
 
 def test_validate_generate_2d_mesh_inputs_rejects_growth_rate_not_above_one() -> None:
     validated, error = validate_generate_2d_mesh_inputs(
-        geometry_id="geom_123",
-        growth_rate=1.0,
+        {
+            "geometry_id": "geom_123",
+            "growth_rate": 1.0,
+        }
     )
 
     assert validated is None
@@ -65,12 +71,14 @@ def test_validate_generate_2d_mesh_inputs_rejects_growth_rate_not_above_one() ->
 
 def test_validate_generate_2d_mesh_inputs_requires_reynolds_for_target_y_plus() -> None:
     validated, error = validate_generate_2d_mesh_inputs(
-        geometry_id="geom_123",
-        mesh_format="su2",
-        boundary_layer_layers=30,
-        target_y_plus=1.0,
-        first_cell_height=None,
-        reference_reynolds_number=None,
+        {
+            "geometry_id": "geom_123",
+            "mesh_format": "su2",
+            "boundary_layer_layers": 30,
+            "target_y_plus": 1.0,
+            "first_cell_height": None,
+            "reference_reynolds_number": None,
+        }
     )
 
     assert validated is None
@@ -85,10 +93,12 @@ def test_validate_generate_2d_mesh_inputs_requires_reynolds_for_target_y_plus() 
 
 def test_validate_run_cfd_solver_inputs_rejects_invalid_solver_backend() -> None:
     validated, error = validate_run_cfd_solver_inputs(
-        mesh_id="mesh_123",
-        velocity=10.0,
-        angle_of_attack=2.0,
-        solver_backend="openfoam",
+        {
+            "mesh_id": "mesh_123",
+            "velocity": 10.0,
+            "angle_of_attack": 2.0,
+            "solver_backend": "openfoam",
+        }
     )
 
     assert validated is None
@@ -100,23 +110,27 @@ def test_validate_run_cfd_solver_inputs_rejects_invalid_solver_backend() -> None
 
 def test_validate_run_cfd_solver_inputs_normalizes_turbulence_model() -> None:
     validated, error = validate_run_cfd_solver_inputs(
-        mesh_id="mesh_123",
-        velocity=10.0,
-        angle_of_attack=2.0,
-        turbulence_model="navier_stokes",
+        {
+            "mesh_id": "mesh_123",
+            "velocity": 10.0,
+            "angle_of_attack": 2.0,
+            "turbulence_model": "navier_stokes",
+        }
     )
 
     assert error is None
     assert validated is not None
-    assert validated["turbulence_model"] == "NAVIER_STOKES"
+    assert validated.turbulence_model == "NAVIER_STOKES"
 
 
 def test_validate_run_cfd_solver_inputs_rejects_fraction_out_of_range() -> None:
     validated, error = validate_run_cfd_solver_inputs(
-        mesh_id="mesh_123",
-        velocity=10.0,
-        angle_of_attack=2.0,
-        xtr_upper=1.1,
+        {
+            "mesh_id": "mesh_123",
+            "velocity": 10.0,
+            "angle_of_attack": 2.0,
+            "xtr_upper": 1.1,
+        }
     )
 
     assert validated is None
@@ -128,11 +142,13 @@ def test_validate_run_cfd_solver_inputs_rejects_fraction_out_of_range() -> None:
 
 def test_validate_run_cfd_solver_inputs_rejects_explicit_mach_above_limit() -> None:
     validated, error = validate_run_cfd_solver_inputs(
-        mesh_id="mesh_123",
-        velocity=10.0,
-        angle_of_attack=2.0,
-        solver_backend="neuralfoil",
-        mach=0.8,
+        {
+            "mesh_id": "mesh_123",
+            "velocity": 10.0,
+            "angle_of_attack": 2.0,
+            "solver_backend": "neuralfoil",
+            "mach": 0.8,
+        }
     )
 
     assert validated is None
@@ -144,11 +160,13 @@ def test_validate_run_cfd_solver_inputs_rejects_explicit_mach_above_limit() -> N
 
 def test_validate_run_cfd_solver_inputs_rejects_computed_mach_above_limit() -> None:
     validated, error = validate_run_cfd_solver_inputs(
-        mesh_id="mesh_123",
-        velocity=400.0,
-        angle_of_attack=2.0,
-        solver_backend="neuralfoil",
-        speed_of_sound=343.0,
+        {
+            "mesh_id": "mesh_123",
+            "velocity": 400.0,
+            "angle_of_attack": 2.0,
+            "solver_backend": "neuralfoil",
+            "speed_of_sound": 343.0,
+        }
     )
 
     assert validated is None
@@ -163,17 +181,19 @@ def test_validate_run_cfd_solver_inputs_rejects_computed_mach_above_limit() -> N
 
 def test_validate_run_airfoil_workflow_inputs_normalizes_mesh_format_for_su2() -> None:
     validated, error = validate_run_airfoil_workflow_inputs(
-        naca_code="0012",
-        velocity=10.0,
-        angle_of_attack=2.0,
-        solver_backend="su2",
-        mesh_format="placeholder",
+        {
+            "naca_code": "0012",
+            "velocity": 10.0,
+            "angle_of_attack": 2.0,
+            "solver_backend": "su2",
+            "mesh_format": "placeholder",
+        }
     )
 
     assert error is None
     assert validated is not None
-    assert validated["solver_backend"] == "su2"
-    assert validated["mesh_format"] == "su2"
+    assert validated.solver_backend == "su2"
+    assert validated.mesh_format == "su2"
 
 
 def test_validate_geometry_metadata_rejects_invalid_naca() -> None:

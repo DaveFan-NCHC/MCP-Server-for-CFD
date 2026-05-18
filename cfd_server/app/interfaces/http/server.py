@@ -13,6 +13,15 @@ from cfd_server.app.interfaces.http.schemas import (
     RunCfdSolverRequest,
     VisualizeCfdResultsRequest,
 )
+from cfd_server.app.validators.visualization import (
+    validate_visualize_cfd_results_inputs,
+)
+from cfd_server.app.validators.workflow import (
+    validate_generate_2d_mesh_inputs,
+    validate_generate_airfoil_geometry_inputs,
+    validate_run_airfoil_workflow_inputs,
+    validate_run_cfd_solver_inputs,
+)
 from cfd_server.app.services.visualization_service import visualize_cfd_results
 from cfd_server.app.services.workflow_service import (
     check_solver_results,
@@ -35,7 +44,10 @@ api_router = APIRouter(prefix="/api", tags=["cfd"])
     ),
 )
 def create_airfoil_geometry(payload: GenerateAirfoilGeometryRequest) -> dict[str, Any]:
-    return generate_airfoil_geometry(**payload.model_dump())
+    params, error_response = validate_generate_airfoil_geometry_inputs(payload)
+    if error_response:
+        return error_response
+    return generate_airfoil_geometry(params)
 
 
 @api_router.post(
@@ -46,7 +58,10 @@ def create_airfoil_geometry(payload: GenerateAirfoilGeometryRequest) -> dict[str
     ),
 )
 def create_2d_mesh(payload: Generate2DMeshRequest) -> dict[str, Any]:
-    return generate_2d_mesh(**payload.model_dump())
+    params, error_response = validate_generate_2d_mesh_inputs(payload)
+    if error_response:
+        return error_response
+    return generate_2d_mesh(params)
 
 
 @api_router.post(
@@ -57,7 +72,10 @@ def create_2d_mesh(payload: Generate2DMeshRequest) -> dict[str, Any]:
     ),
 )
 def run_solver(payload: RunCfdSolverRequest) -> dict[str, Any]:
-    return run_cfd_solver(**payload.model_dump())
+    params, error_response = validate_run_cfd_solver_inputs(payload)
+    if error_response:
+        return error_response
+    return run_cfd_solver(params)
 
 
 @api_router.get(
@@ -81,7 +99,10 @@ def get_solver_results(job_id: str) -> dict[str, Any]:
 def run_airfoil_workflow_endpoint(
     payload: RunAirfoilWorkflowRequest,
 ) -> dict[str, Any]:
-    return run_airfoil_workflow(**payload.model_dump())
+    params, error_response = validate_run_airfoil_workflow_inputs(payload)
+    if error_response:
+        return error_response
+    return run_airfoil_workflow(params)
 
 
 @api_router.post(
@@ -95,7 +116,10 @@ def run_airfoil_workflow_endpoint(
 def create_visualization(
     payload: VisualizeCfdResultsRequest,
 ) -> VisualizationResponse:
-    return visualize_cfd_results(**payload.model_dump())
+    params, error_response = validate_visualize_cfd_results_inputs(payload)
+    if error_response:
+        return error_response
+    return visualize_cfd_results(params)
 
 
 def create_app() -> FastAPI:

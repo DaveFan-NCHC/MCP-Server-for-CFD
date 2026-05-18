@@ -12,6 +12,7 @@ from cfd_server.core.storage import (
     register_mesh,
     write_json,
 )
+from cfd_server.models.workflow import SolverRunParams
 
 
 def _register_su2_mesh() -> str:
@@ -62,11 +63,13 @@ def test_su2_solver_submission_runs_in_background(monkeypatch) -> None:
     monkeypatch.setattr(workflow_service, "run_su2_case", fake_run_su2_case)
 
     submitted = workflow_service.run_cfd_solver(
-        mesh_id=_register_su2_mesh(),
-        velocity=30.0,
-        angle_of_attack=5.0,
-        solver_backend="su2",
-        max_iterations=5,
+        SolverRunParams(
+            mesh_id=_register_su2_mesh(),
+            velocity=30.0,
+            angle_of_attack=5.0,
+            solver_backend="su2",
+            max_iterations=5,
+        )
     )
 
     assert submitted["status"] == "submitted"

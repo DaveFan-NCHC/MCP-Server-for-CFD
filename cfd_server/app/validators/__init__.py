@@ -6,6 +6,7 @@ from .workflow import (
     validate_run_airfoil_workflow_inputs,
     validate_run_cfd_solver_inputs,
 )
+from .visualization import validate_visualize_cfd_results_inputs
 
 __all__ = [
     "validate_generate_2d_mesh_inputs",
@@ -14,4 +15,5 @@ __all__ = [
     "validate_mesh_metadata",
     "validate_run_airfoil_workflow_inputs",
     "validate_run_cfd_solver_inputs",
+    "validate_visualize_cfd_results_inputs",
 ]
