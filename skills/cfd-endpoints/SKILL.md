@@ -214,7 +214,7 @@ After `POST /api/visualizations`, if the user needs a file, download:
 ```text
 GET /artifacts/{artifact_id}/download
 ```
-Then send the downloaded image file through an available file-transfer method in the environment (using absolute file paths).
+Then send the downloaded image file through an available file-transfer method in the environment (using absolute file paths, do not use relative paths or URLs).
 ```md
 MEDIA: /path/to/downloaded/image.jpg
 ```
