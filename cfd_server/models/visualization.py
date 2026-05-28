@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from cfd_server.core.validation import finite_float, int_in_range, member
@@ -77,12 +77,29 @@ class VisualizationModel(BaseModel):
 
 
 class VisualizeCfdResultsPayload(VisualizationModel):
-    job_id: str
-    plot_kind: str = "dashboard"
-    alpha_min: float = -10.0
-    alpha_max: float = 20.0
-    alpha_points: int = 31
-    image_format: str = "jpeg"
+    job_id: str = Field(
+        description="job_id returned by run_cfd_solver or run_airfoil_workflow.",
+    )
+    plot_kind: str = Field(
+        default="dashboard",
+        description="Visualization type: dashboard, cp, polar, drag_polar, summary, mesh, field, mach, or pressure.",
+    )
+    alpha_min: float = Field(
+        default=-10.0,
+        description="Minimum angle of attack in degrees for sweep-based plots.",
+    )
+    alpha_max: float = Field(
+        default=20.0,
+        description="Maximum angle of attack in degrees for sweep-based plots.",
+    )
+    alpha_points: int = Field(
+        default=31,
+        description="Number of angle-of-attack samples used for sweep-based plots.",
+    )
+    image_format: str = Field(
+        default="jpeg",
+        description="Output artifact format: png or jpeg.",
+    )
 
 
 class VisualizeCfdResultsParams(VisualizeCfdResultsPayload):

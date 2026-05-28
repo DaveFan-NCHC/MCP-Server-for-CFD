@@ -19,6 +19,7 @@ Client ──▶ FastAPI Server ──▶ aerosandbox / NeuralFoil / SU2
 | `POST /api/visualizations` | 生成視覺化 artifact metadata |
 | `GET /artifacts/{artifact_id}` | 在瀏覽器 inline 預覽視覺化圖檔 |
 | `GET /artifacts/{artifact_id}/download` | 下載視覺化圖檔 |
+| `/mcp/` | Streamable HTTP MCP endpoint，提供同一套 CFD workflow tools |
 
 ### 視覺化模式
 
@@ -73,6 +74,7 @@ uv run python -m cfd_server
 - Swagger UI: `http://localhost:8765/docs`
 - OpenAPI: `http://localhost:8765/openapi.json`
 - Health check: `http://localhost:8765/healthz`
+- MCP endpoint: `http://localhost:8765/mcp/`
 
 ### 執行測試
 
@@ -159,6 +161,44 @@ curl -X POST http://localhost:8765/api/visualizations \
     "plot_kind": "dashboard",
     "image_format": "jpeg"
   }'
+```
+
+## MCP
+
+這個服務現在同時提供 Streamable HTTP MCP，直接重用現有 service layer，不需要另外維護第二套 CFD 邏輯。
+
+MCP tools:
+
+- `generate_airfoil_geometry`
+- `generate_2d_mesh`
+- `run_cfd_solver`
+- `check_solver_results`
+- `run_airfoil_workflow`
+- `visualize_cfd_results`
+- `get_visualization_artifact`
+
+本機啟動 HTTP + MCP：
+
+```bash
+uv run python -m cfd_server
+```
+
+用 MCP Inspector 連線：
+
+```bash
+npx -y @modelcontextprotocol/inspector
+```
+
+連到：
+
+```text
+http://localhost:8765/mcp/
+```
+
+如果你要用 stdio 模式直接跑 MCP server：
+
+```bash
+uv run python -m cfd_server.app.interfaces.mcp.server
 ```
 
 ## 測試

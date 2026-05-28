@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -156,10 +157,21 @@ class WorkflowModel(BaseModel):
 
 
 class AirfoilGeometryPayload(WorkflowModel):
-    naca_code: str
-    chord_length: float = 1.0
-    n_points_per_side: int = 200
-    normalize_geometry: bool = True
+    naca_code: str = Field(
+        description="NACA 4- or 5-digit airfoil code, for example '0012' or '23012'.",
+    )
+    chord_length: float = Field(
+        default=1.0,
+        description="Airfoil chord length in meters.",
+    )
+    n_points_per_side: int = Field(
+        default=200,
+        description="Number of coordinate points sampled on each airfoil side.",
+    )
+    normalize_geometry: bool = Field(
+        default=True,
+        description="Normalize the generated airfoil to unit chord before scaling.",
+    )
 
 
 class AirfoilGeometryParams(AirfoilGeometryPayload):
@@ -185,18 +197,53 @@ class AirfoilGeometryParams(AirfoilGeometryPayload):
 
 
 class MeshGenerationPayload(WorkflowModel):
-    geometry_id: str
-    domain_size: float = 15.0
-    mesh_density: str = "medium"
-    mesh_format: str = "placeholder"
-    wake_length: float = 20.0
-    surface_points: int = 240
-    boundary_layer_layers: int = 30
-    first_cell_height: float | None = None
-    growth_rate: float = 1.2
-    target_y_plus: float | None = None
-    reference_reynolds_number: float | None = None
-    gmsh_timeout_seconds: int = 120
+    geometry_id: str = Field(
+        description="geometry_id returned by generate_airfoil_geometry.",
+    )
+    domain_size: float = Field(
+        default=15.0,
+        description="Farfield domain size in chord lengths.",
+    )
+    mesh_density: str = Field(
+        default="medium",
+        description="Mesh density preset: coarse, medium, or fine.",
+    )
+    mesh_format: str = Field(
+        default="placeholder",
+        description="Mesh format. Use 'placeholder' for NeuralFoil or 'su2' for solver-effective meshes.",
+    )
+    wake_length: float = Field(
+        default=20.0,
+        description="Wake extension length downstream of the trailing edge in chord lengths.",
+    )
+    surface_points: int = Field(
+        default=240,
+        description="Number of discretization points placed around the airfoil surface.",
+    )
+    boundary_layer_layers: int = Field(
+        default=30,
+        description="Number of boundary-layer inflation layers for SU2/Gmsh meshes.",
+    )
+    first_cell_height: float | None = Field(
+        default=None,
+        description="First boundary-layer cell height in chord units.",
+    )
+    growth_rate: float = Field(
+        default=1.2,
+        description="Boundary-layer growth ratio between successive inflation layers.",
+    )
+    target_y_plus: float | None = Field(
+        default=None,
+        description="Target wall y+ used to infer first_cell_height for SU2 meshes.",
+    )
+    reference_reynolds_number: float | None = Field(
+        default=None,
+        description="Reference Reynolds number used with target_y_plus to infer first_cell_height.",
+    )
+    gmsh_timeout_seconds: int = Field(
+        default=120,
+        description="Maximum wall-clock time allowed for the Gmsh subprocess.",
+    )
 
 
 class MeshGenerationParams(MeshGenerationPayload):
@@ -286,25 +333,79 @@ class MeshGenerationParams(MeshGenerationPayload):
 
 
 class SolverRunPayload(WorkflowModel):
-    mesh_id: str
-    velocity: float
-    angle_of_attack: float
-    max_iterations: int = 1000
-    solver_backend: str = "neuralfoil"
-    reynolds_number: float | None = None
-    mach: float | None = None
-    kinematic_viscosity: float = AIR_KINEMATIC_VISCOSITY
-    speed_of_sound: float = SPEED_OF_SOUND
-    n_crit: float = DEFAULT_N_CRIT
-    xtr_upper: float = DEFAULT_XTR_UPPER
-    xtr_lower: float = DEFAULT_XTR_LOWER
-    model_size: str = DEFAULT_MODEL_SIZE
-    include_360_deg_effects: bool = DEFAULT_INCLUDE_360_DEG_EFFECTS
-    turbulence_model: str = "RANS"
-    cfl_number: float = 5.0
-    low_mach_prec: bool = False
-    convergence_residual: float = -6.0
-    su2_timeout_seconds: int = 900
+    mesh_id: str = Field(
+        description="mesh_id returned by generate_2d_mesh.",
+    )
+    velocity: float = Field(
+        description="Freestream velocity in meters per second.",
+    )
+    angle_of_attack: float = Field(
+        description="Angle of attack in degrees.",
+    )
+    max_iterations: int = Field(
+        default=1000,
+        description="Maximum nonlinear iterations for the selected solver backend.",
+    )
+    solver_backend: str = Field(
+        default="neuralfoil",
+        description="Solver backend: 'neuralfoil' or 'su2'.",
+    )
+    reynolds_number: float | None = Field(
+        default=None,
+        description="Optional Reynolds number override. If omitted, it is computed from velocity and chord.",
+    )
+    mach: float | None = Field(
+        default=None,
+        description="Optional Mach number override. If omitted, it is computed from velocity and speed_of_sound.",
+    )
+    kinematic_viscosity: float = Field(
+        default=AIR_KINEMATIC_VISCOSITY,
+        description="Fluid kinematic viscosity in square meters per second.",
+    )
+    speed_of_sound: float = Field(
+        default=SPEED_OF_SOUND,
+        description="Speed of sound in meters per second used to compute Mach.",
+    )
+    n_crit: float = Field(
+        default=DEFAULT_N_CRIT,
+        description="NeuralFoil e^N critical amplification factor.",
+    )
+    xtr_upper: float = Field(
+        default=DEFAULT_XTR_UPPER,
+        description="Forced transition location on the upper surface as x/c in [0, 1].",
+    )
+    xtr_lower: float = Field(
+        default=DEFAULT_XTR_LOWER,
+        description="Forced transition location on the lower surface as x/c in [0, 1].",
+    )
+    model_size: str = Field(
+        default=DEFAULT_MODEL_SIZE,
+        description="NeuralFoil surrogate model size preset.",
+    )
+    include_360_deg_effects: bool = Field(
+        default=DEFAULT_INCLUDE_360_DEG_EFFECTS,
+        description="Enable NeuralFoil's 360-degree post-stall correction model.",
+    )
+    turbulence_model: str = Field(
+        default="RANS",
+        description="SU2 flow model: EULER, NAVIER_STOKES, or RANS.",
+    )
+    cfl_number: float = Field(
+        default=5.0,
+        description="SU2 CFL number.",
+    )
+    low_mach_prec: bool = Field(
+        default=False,
+        description="Enable SU2 low-Mach preconditioning.",
+    )
+    convergence_residual: float = Field(
+        default=-6.0,
+        description="SU2 convergence target expressed as log10 residual.",
+    )
+    su2_timeout_seconds: int = Field(
+        default=900,
+        description="Maximum wall-clock time allowed for the SU2 subprocess.",
+    )
 
 
 class SolverRunParams(SolverRunPayload):
@@ -383,32 +484,107 @@ class SolverRunParams(SolverRunPayload):
 
 
 class AirfoilWorkflowPayload(WorkflowModel):
-    naca_code: str
-    velocity: float
-    angle_of_attack: float
-    chord_length: float = 1.0
-    n_points_per_side: int = 180
-    normalize_geometry: bool = True
-    mesh_density: str = "medium"
-    mesh_format: str = "placeholder"
-    domain_size: float = 15.0
-    wake_length: float = 20.0
-    surface_points: int = 240
-    boundary_layer_layers: int = 0
-    first_cell_height: float | None = None
-    growth_rate: float = 1.2
-    target_y_plus: float | None = None
-    reference_reynolds_number: float | None = None
-    gmsh_timeout_seconds: int = 120
-    solver_backend: str = "neuralfoil"
-    reynolds_number: float | None = None
-    mach: float | None = None
-    max_iterations: int = 1000
-    turbulence_model: str = "RANS"
-    cfl_number: float = 5.0
-    low_mach_prec: bool = False
-    convergence_residual: float = -6.0
-    su2_timeout_seconds: int = 900
+    naca_code: str = Field(
+        description="NACA 4- or 5-digit airfoil code, for example '0012' or '23012'.",
+    )
+    velocity: float = Field(
+        description="Freestream velocity in meters per second.",
+    )
+    angle_of_attack: float = Field(
+        description="Angle of attack in degrees.",
+    )
+    chord_length: float = Field(
+        default=1.0,
+        description="Airfoil chord length in meters.",
+    )
+    n_points_per_side: int = Field(
+        default=180,
+        description="Number of coordinate points sampled on each airfoil side.",
+    )
+    normalize_geometry: bool = Field(
+        default=True,
+        description="Normalize the generated airfoil to unit chord before scaling.",
+    )
+    mesh_density: str = Field(
+        default="medium",
+        description="Mesh density preset: coarse, medium, or fine.",
+    )
+    mesh_format: str = Field(
+        default="placeholder",
+        description="Mesh format. Use 'placeholder' for NeuralFoil or 'su2' for solver-effective meshes.",
+    )
+    domain_size: float = Field(
+        default=15.0,
+        description="Farfield domain size in chord lengths.",
+    )
+    wake_length: float = Field(
+        default=20.0,
+        description="Wake extension length downstream of the trailing edge in chord lengths.",
+    )
+    surface_points: int = Field(
+        default=240,
+        description="Number of discretization points placed around the airfoil surface.",
+    )
+    boundary_layer_layers: int = Field(
+        default=0,
+        description="Number of boundary-layer inflation layers for SU2/Gmsh meshes.",
+    )
+    first_cell_height: float | None = Field(
+        default=None,
+        description="First boundary-layer cell height in chord units.",
+    )
+    growth_rate: float = Field(
+        default=1.2,
+        description="Boundary-layer growth ratio between successive inflation layers.",
+    )
+    target_y_plus: float | None = Field(
+        default=None,
+        description="Target wall y+ used to infer first_cell_height for SU2 meshes.",
+    )
+    reference_reynolds_number: float | None = Field(
+        default=None,
+        description="Reference Reynolds number used with target_y_plus to infer first_cell_height.",
+    )
+    gmsh_timeout_seconds: int = Field(
+        default=120,
+        description="Maximum wall-clock time allowed for the Gmsh subprocess.",
+    )
+    solver_backend: str = Field(
+        default="neuralfoil",
+        description="Solver backend: 'neuralfoil' or 'su2'.",
+    )
+    reynolds_number: float | None = Field(
+        default=None,
+        description="Optional Reynolds number override. If omitted, it is computed from velocity and chord.",
+    )
+    mach: float | None = Field(
+        default=None,
+        description="Optional Mach number override. If omitted, it is computed from velocity and speed_of_sound.",
+    )
+    max_iterations: int = Field(
+        default=1000,
+        description="Maximum nonlinear iterations for the selected solver backend.",
+    )
+    turbulence_model: str = Field(
+        default="RANS",
+        description="SU2 flow model: EULER, NAVIER_STOKES, or RANS.",
+    )
+    cfl_number: float = Field(
+        default=5.0,
+        description="SU2 CFL number.",
+    )
+    low_mach_prec: bool = Field(
+        default=False,
+        description="Enable SU2 low-Mach preconditioning.",
+    )
+    convergence_residual: float = Field(
+        default=-6.0,
+        description="SU2 convergence target expressed as log10 residual.",
+    )
+    su2_timeout_seconds: int = Field(
+        default=900,
+        description="Maximum wall-clock time allowed for the SU2 subprocess.",
+    )
 
 
 class AirfoilWorkflowParams(AirfoilWorkflowPayload):
@@ -607,7 +783,9 @@ class AirfoilWorkflowParams(AirfoilWorkflowPayload):
 
 
 class CheckSolverResultsPayload(WorkflowModel):
-    job_id: str
+    job_id: str = Field(
+        description="job_id returned by run_cfd_solver or run_airfoil_workflow.",
+    )
 
 
 class CheckSolverResultsParams(CheckSolverResultsPayload):

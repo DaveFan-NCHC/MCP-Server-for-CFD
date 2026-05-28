@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import APIRouter, FastAPI
 
 from cfd_server.app.interfaces.http.artifacts import router as artifacts_router
+from cfd_server.app.interfaces.mcp.server import create_mcp_server
 from cfd_server.app.interfaces.http.schemas import (
     Generate2DMeshRequest,
     GenerateAirfoilGeometryRequest,
@@ -137,6 +140,13 @@ def create_visualization(
 
 
 def create_app() -> FastAPI:
+    cfd_mcp = create_mcp_server()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        async with cfd_mcp.session_manager.run():
+            yield
+
     app = FastAPI(
         title="CFD Server",
         description=(
@@ -144,7 +154,9 @@ def create_app() -> FastAPI:
             "result lookup, and visualization artifacts."
         ),
         version="0.1.0",
+        lifespan=lifespan,
     )
+    app.state.cfd_mcp = cfd_mcp
 
     @app.get(
         "/",
@@ -169,6 +181,7 @@ def create_app() -> FastAPI:
 
     app.include_router(api_router)
     app.include_router(artifacts_router)
+    app.mount("/mcp", cfd_mcp.streamable_http_app())
     return app
 
 

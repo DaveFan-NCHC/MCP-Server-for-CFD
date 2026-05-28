@@ -8,6 +8,7 @@ dependencies = [
     "aerosandbox>=4.2.9",
     "fastapi>=0.115.0",
     "matplotlib>=3.10.9",
+    "mcp[cli]>=1.27.1",
     "numpy>=2.4.4",
     "uvicorn>=0.34.0",
 ]
