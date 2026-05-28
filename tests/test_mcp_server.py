@@ -6,7 +6,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from cfd_server.app.interfaces.http.server import create_app
+from cfd_server.app.application import create_app
 
 
 async def _collect_mcp_state() -> tuple[set[str], object]:

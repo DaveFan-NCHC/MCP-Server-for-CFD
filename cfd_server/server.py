@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cfd_server.app.interfaces.http.server import app, main
+from cfd_server.app.application import app, main
 
 
 __all__ = ["app", "main"]
