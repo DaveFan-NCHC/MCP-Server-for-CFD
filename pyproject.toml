@@ -1,18 +1,21 @@
 [project]
-name = "mcp-server-for-cfd"
+name = "cfd-server"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "aerosandbox>=4.2.9",
+    "fastapi>=0.115.0",
     "matplotlib>=3.10.9",
-    "mcp[cli]>=1.27.0",
+    "mcp[cli]>=1.27.1",
     "numpy>=2.4.4",
+    "uvicorn>=0.34.0",
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.0",
     "pytest>=8.4.0",
 ]
 

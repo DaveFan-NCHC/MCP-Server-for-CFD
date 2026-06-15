@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,13 @@ import numpy as np
 
 from .config import JOBS, WORKSPACE
 from .validation import normalize_naca_code
+
+
+GEOMETRY_REGISTRY_DIR = WORKSPACE / "_geometries"
+MESH_REGISTRY_DIR = WORKSPACE / "_meshes"
+GEOMETRY_REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+MESH_REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+REGISTRY_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def is_in_workspace(path: Path) -> bool:
@@ -71,6 +79,57 @@ def mesh_metadata_path(mesh_path: Path) -> Path:
     return mesh_path.with_suffix(".json")
 
 
+def geometry_registry_path(geometry_id: str) -> Path:
+    return GEOMETRY_REGISTRY_DIR / f"{geometry_id}.json"
+
+
+def mesh_registry_path(mesh_id: str) -> Path:
+    return MESH_REGISTRY_DIR / f"{mesh_id}.json"
+
+
+def _registry_id(value: str) -> str | None:
+    normalized = str(value).strip()
+    if not REGISTRY_ID_RE.fullmatch(normalized):
+        return None
+    return normalized
+
+
+def register_geometry(geometry_id: str, geometry_path: Path) -> None:
+    write_json(
+        geometry_registry_path(geometry_id),
+        {"geometry_id": geometry_id, "geometry_file": str(geometry_path)},
+    )
+
+
+def register_mesh(mesh_id: str, mesh_path: Path) -> None:
+    write_json(
+        mesh_registry_path(mesh_id),
+        {"mesh_id": mesh_id, "mesh_file": str(mesh_path)},
+    )
+
+
+def resolve_geometry_path(geometry_id: str) -> Path | None:
+    normalized_id = _registry_id(geometry_id)
+    if normalized_id is None:
+        return None
+    try:
+        record = read_json(geometry_registry_path(normalized_id))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return resolve_in_workspace(str(record.get("geometry_file", "")), suffix=".dat")
+
+
+def resolve_mesh_path(mesh_id: str, suffix: str | None = None) -> Path | None:
+    normalized_id = _registry_id(mesh_id)
+    if normalized_id is None:
+        return None
+    try:
+        record = read_json(mesh_registry_path(normalized_id))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return resolve_in_workspace(str(record.get("mesh_file", "")), suffix=suffix)
+
+
 def geometry_metadata(geom_path: Path) -> dict[str, Any]:
     meta_path = geom_path.parent / "geometry.json"
     if meta_path.exists():
@@ -126,6 +185,7 @@ def job_result_path(job_id: str) -> Path:
 
 def store_job(job_id: str, job: dict[str, Any]) -> None:
     JOBS[job_id] = job
+    job_result_path(job_id).parent.mkdir(parents=True, exist_ok=True)
     write_json(job_result_path(job_id), json_ready_job(job))
 
 

@@ -1,17 +1,16 @@
 services:
-  cfd-mcp:
+  cfd-server:
     build:
       context: .
-    image: mcp-server-for-cfd:su2-local
-    container_name: mcp-server-for-cfd
+    image: cfd-server:http
+    container_name: cfd-server
     ports:
       - "8765:8765"
     networks:
       default:
       open-webui:
         aliases:
-          - cfd-mcp
-          - mcp-server-for-cfd
+          - cfd-server
     volumes:
       - ./jobs:/app/jobs
     environment:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+from cfd_server.core.artifacts import load_artifact_record
 
 
 def test_visualization_artifacts_are_persisted(workflow_results: dict) -> None:
@@ -13,11 +13,17 @@ def test_visualization_artifacts_are_persisted(workflow_results: dict) -> None:
         artifact = visualization["artifact"]
         assert artifact is not None, (plot_kind, visualization)
         assert artifact["mimeType"] == "image/jpeg", (plot_kind, artifact)
-        assert artifact["download_url"] == f"/artifacts/{artifact['artifact_id']}"
-        artifact_path = Path(artifact["file_path"])
-        assert artifact_path.is_file(), (plot_kind, artifact)
-        assert artifact_path.name == artifact["filename"], (plot_kind, artifact)
-        assert artifact["size_bytes"] == artifact_path.stat().st_size, (plot_kind, artifact)
+        assert "preview_url" not in artifact
+        assert "download_url" not in artifact
+        assert "file_path" not in artifact
+        artifact_record = load_artifact_record(artifact["artifact_id"])
+        assert artifact_record is not None, (plot_kind, artifact)
+        assert artifact_record.path.is_file(), (plot_kind, artifact)
+        assert artifact_record.path.name == artifact["filename"], (plot_kind, artifact)
+        assert artifact["size_bytes"] == artifact_record.path.stat().st_size, (
+            plot_kind,
+            artifact,
+        )
 
 
 def test_visualization_can_switch_to_png(workflow_results: dict) -> None:
@@ -26,6 +32,8 @@ def test_visualization_can_switch_to_png(workflow_results: dict) -> None:
     artifact = visualization["artifact"]
     assert artifact is not None
     assert artifact["mimeType"] == "image/png"
-    artifact_path = Path(artifact["file_path"])
-    assert artifact_path.is_file()
-    assert artifact_path.suffix == ".png"
+    assert "file_path" not in artifact
+    artifact_record = load_artifact_record(artifact["artifact_id"])
+    assert artifact_record is not None
+    assert artifact_record.path.is_file()
+    assert artifact_record.path.suffix == ".png"

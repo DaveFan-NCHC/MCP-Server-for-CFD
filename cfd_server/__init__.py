@@ -1,1 +1,1 @@
-"""Internal modules for the CFD MCP server."""
+"""Internal modules for the CFD HTTP server."""

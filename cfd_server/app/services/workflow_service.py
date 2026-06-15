@@ -1,7 +1,7 @@
 """
-CFD MCP Server - NeuralFoil-backed PoC.
+CFD HTTP Server - NeuralFoil-backed PoC.
 
-Tools:
+Endpoints call this service layer for:
   1. generate_airfoil_geometry
   2. generate_2d_mesh         (placeholder or Gmsh-generated SU2 mesh)
   3. run_cfd_solver
@@ -12,26 +12,39 @@ Tools:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
-from typing import Literal
 
 import aerosandbox as asb
 
 from cfd_server.core.config import (
-    AIR_KINEMATIC_VISCOSITY,
     DEFAULT_INCLUDE_360_DEG_EFFECTS,
     DEFAULT_MODEL_SIZE,
     DEFAULT_N_CRIT,
     DEFAULT_XTR_LOWER,
     DEFAULT_XTR_UPPER,
-    MAX_SURROGATE_MACH,
     MESH_CELL_COUNTS,
-    MESH_FORMATS,
-    MODEL_SIZES,
-    SPEED_OF_SOUND,
-    SOLVER_BACKENDS,
     WORKSPACE,
+)
+from cfd_server.app.validators.workflow import (
+    validate_geometry_metadata,
+    validate_mesh_metadata,
+)
+from cfd_server.models.workflow import (
+    AirfoilGeometryParams,
+    AirfoilGeometryResponse,
+    AirfoilWorkflowParams,
+    CheckSolverResultsParams,
+    GeometryServiceResponse,
+    MeshGenerationParams,
+    MeshGenerationResponse,
+    MeshServiceResponse,
+    SolverResponse,
+    SolverRunParams,
+    WorkflowErrorResponse,
+    WorkflowRunResponse,
 )
 from cfd_server.mesh.gmsh import GmshMeshSettings, generate_su2_mesh
 from cfd_server.solvers.neuralfoil import (
@@ -44,23 +57,38 @@ from cfd_server.core.storage import (
     geometry_metadata,
     mesh_metadata,
     mesh_metadata_path,
-    resolve_in_workspace,
+    register_geometry,
+    register_mesh,
+    resolve_geometry_path,
     resolve_job,
+    resolve_mesh_path,
     store_job,
     write_json,
 )
 from cfd_server.solvers.su2 import SU2Settings, run_su2_case
-from cfd_server.core.validation import (
-    error,
-    finite_float,
-    fraction,
-    int_in_range,
-    member,
-    normalize_naca_code,
-    optional_positive_float,
-    positive_float,
-    positive_int,
-)
+
+_SOLVER_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cfd-solver")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _workflow_error(
+    message: str,
+    *,
+    hint: str | None = None,
+    expected_mesh_suffix: str | None = None,
+    solver_backend: str | None = None,
+    mesh_stats: dict | None = None,
+) -> WorkflowErrorResponse:
+    return WorkflowErrorResponse(
+        message=message,
+        hint=hint,
+        expected_mesh_suffix=expected_mesh_suffix,
+        solver_backend=solver_backend,
+        mesh_stats=mesh_stats,
+    )
 
 
 def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> dict:
@@ -82,260 +110,131 @@ def _add_mesh_preview(result: dict, *, mesh_file: Path, geometry_file: Path) -> 
     return result
 
 
-def generate_airfoil_geometry(
-    naca_code: str,
-    chord_length: float = 1.0,
-    n_points_per_side: int = 200,
-    normalize_geometry: bool = True,
-) -> dict:
-    """Generate NACA 4- or 5-digit airfoil 2D coordinates and save to a .dat file.
+def _public_mesh_result(metadata: dict) -> MeshGenerationResponse:
+    public = dict(metadata)
+    for key in (
+        "mesh_file",
+        "geometry_file",
+        "mesh_image_file",
+        "geo_file",
+        "gmsh_stdout_log",
+        "gmsh_stderr_log",
+        "gmsh_command",
+    ):
+        public.pop(key, None)
+    public["has_mesh_preview"] = bool(metadata.get("mesh_image_file"))
+    return MeshGenerationResponse.model_validate(public)
 
-    Args:
-        naca_code: Supported NACA 4- or 5-digit code, e.g. "0012", "2412",
-            or "23012". NACA 6-series codes are not supported yet.
-        chord_length: Chord length in meters.
-        n_points_per_side: Repaneled point count per surface.
-        normalize_geometry: Normalize airfoil before scaling to chord_length.
-    """
-    naca_code, validation_error = normalize_naca_code(naca_code)
-    if validation_error:
-        return error(validation_error)
 
-    chord_length, validation_error = positive_float(chord_length, "chord_length")
-    if validation_error:
-        return error(validation_error)
-
-    n_points_per_side, validation_error = int_in_range(
-        n_points_per_side,
-        "n_points_per_side",
-        min_value=20,
-        max_value=1000,
-    )
-    if validation_error:
-        return error(validation_error)
-
+def _generate_airfoil_geometry(params: AirfoilGeometryParams) -> GeometryServiceResponse:
     try:
-        af = asb.Airfoil(name=f"naca{naca_code}")
+        af = asb.Airfoil(name=f"naca{params.naca_code}")
         if af.coordinates is None:
-            return error(
-                f"NACA {naca_code} is not available from the current geometry backend.",
+            return _workflow_error(
+                f"NACA {params.naca_code} is not available from the current geometry backend.",
                 hint=(
                     "Use a supported 4/5-digit code such as '0012', '2412', "
                     "or '23012'. NACA 6-series geometry is not supported yet."
                 ),
             )
-        if normalize_geometry:
+        if params.normalize_geometry:
             af = af.normalize()
-        af = af.repanel(n_points_per_side=n_points_per_side)
-        coords = af.coordinates * chord_length
+        af = af.repanel(n_points_per_side=params.n_points_per_side)
+        coords = af.coordinates * params.chord_length
 
-        out_dir = WORKSPACE / f"geom_{naca_code}_{uuid.uuid4().hex[:6]}"
-        out_dir.mkdir()
-        dat_path = out_dir / f"naca{naca_code}.dat"
+        geometry_id = f"geom_{uuid.uuid4().hex[:12]}"
+        out_dir = WORKSPACE / "geometries" / geometry_id
+        out_dir.mkdir(parents=True)
+        dat_path = out_dir / f"naca{params.naca_code}.dat"
         with open(dat_path, "w", encoding="utf-8") as f:
-            f.write(f"NACA {naca_code} chord={chord_length}\n")
+            f.write(f"NACA {params.naca_code} chord={params.chord_length}\n")
             for x, y in coords:
                 f.write(f"{x:.6f} {y:.6f}\n")
 
-        result = {
-            "status": "success",
-            "file_path": str(dat_path),
-            "naca_code": naca_code,
-            "chord_length": chord_length,
-            "n_points": len(coords),
-            "n_points_per_side": n_points_per_side,
-            "normalized": bool(normalize_geometry),
-        }
-        write_json(out_dir / "geometry.json", result)
+        result = AirfoilGeometryResponse(
+            geometry_id=geometry_id,
+            naca_code=params.naca_code,
+            chord_length=params.chord_length,
+            n_points=len(coords),
+            n_points_per_side=params.n_points_per_side,
+            normalized=params.normalize_geometry,
+        )
+        metadata = {**result.model_dump(), "file_path": str(dat_path)}
+        write_json(out_dir / "geometry.json", metadata)
+        register_geometry(geometry_id, dat_path)
         return result
     except Exception as e:
-        return error(str(e))
+        return _workflow_error(str(e))
 
 
-def generate_2d_mesh(
-    geometry_file: str,
-    domain_size: float = 15.0,
-    mesh_density: Literal["coarse", "medium", "fine"] = "medium",
-    mesh_format: Literal["placeholder", "su2"] = "placeholder",
-    wake_length: float = 20.0,
-    surface_points: int = 240,
-    boundary_layer_layers: int = 30,
-    first_cell_height: float | None = None,
-    growth_rate: float = 1.2,
-    target_y_plus: float | None = None,
-    reference_reynolds_number: float | None = None,
-    gmsh_timeout_seconds: int = 120,
-) -> dict:
-    """Generate a 2D airfoil mesh.
-
-    Args:
-        geometry_file: Path or filename of a generated airfoil `.dat` geometry file
-            inside the jobs workspace. Use the exact `file_path` returned by
-            `generate_airfoil_geometry`.
-        domain_size: Farfield radius in chord lengths. Used by the Gmsh/SU2 mesh.
-        mesh_density: Mesh resolution preset. `coarse` is fastest; `fine` is largest.
-        mesh_format: `placeholder` writes a workflow placeholder for NeuralFoil;
-            `su2` runs Gmsh and writes a real `.su2` mesh for SU2.
-        wake_length: Downstream/wake domain length scale in chord lengths. The current
-            Gmsh generator uses this to size the farfield radius conservatively.
-        surface_points: Maximum airfoil coordinate points used for the Gmsh spline.
-        boundary_layer_layers: Number of Gmsh boundary-layer layers. Use `0` to disable
-            boundary-layer extrusion for a robust Euler smoke-test mesh.
-        first_cell_height: Explicit first boundary-layer cell height in meters. If set,
-            this overrides `target_y_plus`.
-        growth_rate: Boundary-layer height growth ratio between adjacent layers.
-        target_y_plus: Desired first-cell y+ for Gmsh boundary-layer sizing. Requires
-            `reference_reynolds_number` when `first_cell_height` is not supplied.
-        reference_reynolds_number: Chord Reynolds number used to estimate first-cell
-            height from `target_y_plus`.
-        gmsh_timeout_seconds: Wall-clock timeout for the Gmsh command.
-    """
-    geom_path = resolve_in_workspace(geometry_file, suffix=".dat")
+def _generate_2d_mesh(params: MeshGenerationParams) -> MeshServiceResponse:
+    geom_path = resolve_geometry_path(params.geometry_id)
     if geom_path is None:
-        return error(
-            f"Geometry not found in workspace: {geometry_file}",
+        return _workflow_error(
+            f"Geometry not found: {params.geometry_id}",
             hint=(
-                "Call generate_airfoil_geometry first, then pass its file_path. "
-                "Do not guess filenames. For OpenWebUI agents, prefer "
-                "run_airfoil_workflow to avoid file handoff mistakes."
+                "Call generate_airfoil_geometry first, then pass its geometry_id. "
+                "Do not guess filenames. Prefer run_airfoil_workflow to avoid "
+                "file handoff mistakes."
             ),
         )
 
-    domain_size, validation_error = positive_float(domain_size, "domain_size")
-    if validation_error:
-        return error(validation_error)
-
-    wake_length, validation_error = positive_float(wake_length, "wake_length")
-    if validation_error:
-        return error(validation_error)
-
-    surface_points, validation_error = int_in_range(
-        surface_points,
-        "surface_points",
-        min_value=20,
-        max_value=5000,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    boundary_layer_layers, validation_error = int_in_range(
-        boundary_layer_layers,
-        "boundary_layer_layers",
-        min_value=0,
-        max_value=500,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    first_cell_height, validation_error = optional_positive_float(
-        first_cell_height,
-        "first_cell_height",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    growth_rate, validation_error = finite_float(
-        growth_rate,
-        "growth_rate",
-        min_value=1.0,
-        min_inclusive=False,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    target_y_plus, validation_error = optional_positive_float(
-        target_y_plus,
-        "target_y_plus",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    reference_reynolds_number, validation_error = optional_positive_float(
-        reference_reynolds_number,
-        "reference_reynolds_number",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    if mesh_density not in MESH_CELL_COUNTS:
-        return error(f"mesh_density must be one of: {', '.join(MESH_CELL_COUNTS)}.")
-
-    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
-    if validation_error:
-        return error(validation_error)
-
-    gmsh_timeout_seconds, validation_error = positive_int(
-        gmsh_timeout_seconds,
-        "gmsh_timeout_seconds",
-    )
-    if validation_error:
-        return error(validation_error)
-
     geom_meta = geometry_metadata(geom_path)
-    naca_code, validation_error = normalize_naca_code(geom_meta.get("naca_code", ""))
-    if validation_error:
-        return error(f"Could not infer a valid NACA code from {geom_path.name}.")
-
-    chord_length, validation_error = positive_float(
-        geom_meta.get("chord_length", 1.0),
-        "chord_length",
+    validated_geom_meta, error_response = validate_geometry_metadata(
+        geom_meta,
+        source_name=geom_path.name,
     )
-    if validation_error:
-        return error(f"Invalid geometry metadata: {validation_error}")
+    if error_response:
+        return WorkflowErrorResponse.model_validate(error_response)
 
-    if mesh_format == "su2":
-        if (
-            boundary_layer_layers > 0
-            and target_y_plus is not None
-            and first_cell_height is None
-            and reference_reynolds_number is None
-        ):
-            return error(
-                "target_y_plus requires reference_reynolds_number when "
-                "first_cell_height is not provided for a Gmsh boundary-layer mesh."
-            )
+    mesh_id = f"mesh_{uuid.uuid4().hex[:12]}"
+    mesh_dir = WORKSPACE / "meshes" / mesh_id
+    mesh_dir.mkdir(parents=True, exist_ok=True)
 
+    if params.mesh_format == "su2":
         settings = GmshMeshSettings(
-            domain_size=domain_size,
-            mesh_density=mesh_density,
-            wake_length=wake_length,
-            surface_points=surface_points,
-            boundary_layer_layers=boundary_layer_layers,
-            first_cell_height=first_cell_height,
-            growth_rate=growth_rate,
-            target_y_plus=target_y_plus,
-            reference_reynolds_number=reference_reynolds_number,
-            timeout_seconds=gmsh_timeout_seconds,
+            domain_size=params.domain_size,
+            mesh_density=params.mesh_density,
+            wake_length=params.wake_length,
+            surface_points=params.surface_points,
+            boundary_layer_layers=params.boundary_layer_layers,
+            first_cell_height=params.first_cell_height,
+            growth_rate=params.growth_rate,
+            target_y_plus=params.target_y_plus,
+            reference_reynolds_number=params.reference_reynolds_number,
+            timeout_seconds=params.gmsh_timeout_seconds,
         )
         mesh_result = generate_su2_mesh(
             geometry_file=geom_path,
-            output_dir=geom_path.parent,
-            naca_code=naca_code,
-            chord_length=chord_length,
+            output_dir=mesh_dir,
+            naca_code=validated_geom_meta.naca_code,
+            chord_length=validated_geom_meta.chord_length,
             settings=settings,
         )
         if mesh_result.get("status") != "success":
-            return mesh_result
+            return WorkflowErrorResponse.model_validate(_without_internal_paths(mesh_result))
 
         result = {
             "status": "success",
+            "mesh_id": mesh_id,
             "mesh_file": mesh_result["mesh_file"],
+            "geometry_id": params.geometry_id,
             "geometry_file": str(geom_path),
-            "naca_code": naca_code,
-            "chord_length": chord_length,
-            "domain_size": domain_size,
-            "wake_length": wake_length,
-            "mesh_density": mesh_density,
+            "naca_code": validated_geom_meta.naca_code,
+            "chord_length": validated_geom_meta.chord_length,
+            "domain_size": params.domain_size,
+            "wake_length": params.wake_length,
+            "mesh_density": params.mesh_density,
             "mesh_format": "su2",
             "mesh_generator": "gmsh",
-            "surface_points": surface_points,
-            "boundary_layer_layers": boundary_layer_layers,
-            "first_cell_height": first_cell_height,
+            "surface_points": params.surface_points,
+            "boundary_layer_layers": params.boundary_layer_layers,
+            "first_cell_height": params.first_cell_height,
             "resolved_first_cell_height": mesh_result["resolved_first_cell_height"],
             "first_cell_height_source": mesh_result["first_cell_height_source"],
-            "growth_rate": growth_rate,
-            "target_y_plus": target_y_plus,
-            "reference_reynolds_number": reference_reynolds_number,
+            "growth_rate": params.growth_rate,
+            "target_y_plus": params.target_y_plus,
+            "reference_reynolds_number": params.reference_reynolds_number,
             "total_cells": mesh_result["total_cells"],
             "solver_effective": True,
             "quality_report": (
@@ -355,20 +254,21 @@ def generate_2d_mesh(
             geometry_file=geom_path,
         )
         write_json(mesh_metadata_path(Path(mesh_result["mesh_file"])), result)
-        return result
+        register_mesh(mesh_id, Path(mesh_result["mesh_file"]))
+        return _public_mesh_result(result)
 
-    cell_count = MESH_CELL_COUNTS[mesh_density]
-    mesh_path = geom_path.parent / f"mesh_{mesh_density}.msh"
+    cell_count = MESH_CELL_COUNTS[params.mesh_density]
+    mesh_path = mesh_dir / "mesh.msh"
     mesh_path.write_text(
         "\n".join(
             [
-                "# mock mesh generated by mcp-server-for-cfd",
+                "# mock mesh generated by cfd-server",
                 "# solver_effective=false",
-                f"# naca_code={naca_code}",
-                f"# chord_length={chord_length}",
-                f"# domain_size={domain_size}",
-                f"# wake_length={wake_length}",
-                f"# density={mesh_density}",
+                f"# naca_code={validated_geom_meta.naca_code}",
+                f"# chord_length={validated_geom_meta.chord_length}",
+                f"# domain_size={params.domain_size}",
+                f"# wake_length={params.wake_length}",
+                f"# density={params.mesh_density}",
                 "",
             ]
         ),
@@ -377,348 +277,120 @@ def generate_2d_mesh(
 
     result = {
         "status": "success",
+        "mesh_id": mesh_id,
         "mesh_file": str(mesh_path),
+        "geometry_id": params.geometry_id,
         "geometry_file": str(geom_path),
-        "naca_code": naca_code,
-        "chord_length": chord_length,
-        "domain_size": domain_size,
-        "wake_length": wake_length,
-        "mesh_density": mesh_density,
+        "naca_code": validated_geom_meta.naca_code,
+        "chord_length": validated_geom_meta.chord_length,
+        "domain_size": params.domain_size,
+        "wake_length": params.wake_length,
+        "mesh_density": params.mesh_density,
         "mesh_format": "placeholder",
         "mesh_generator": "placeholder",
-        "surface_points": surface_points,
-        "boundary_layer_layers": boundary_layer_layers,
-        "first_cell_height": first_cell_height,
-        "growth_rate": growth_rate,
-        "target_y_plus": target_y_plus,
-        "reference_reynolds_number": reference_reynolds_number,
+        "surface_points": params.surface_points,
+        "boundary_layer_layers": params.boundary_layer_layers,
+        "first_cell_height": params.first_cell_height,
+        "growth_rate": params.growth_rate,
+        "target_y_plus": params.target_y_plus,
+        "reference_reynolds_number": params.reference_reynolds_number,
         "total_cells": cell_count,
-        "quality_report": f"max skewness 0.42 (mock), density={mesh_density}",
+        "quality_report": f"max skewness 0.42 (mock), density={params.mesh_density}",
         "solver_effective": False,
         "note": "This is a placeholder mesh. NeuralFoil does not consume mesh files.",
     }
     _add_mesh_preview(result, mesh_file=mesh_path, geometry_file=geom_path)
     write_json(mesh_metadata_path(mesh_path), result)
-    return result
+    register_mesh(mesh_id, mesh_path)
+    return _public_mesh_result(result)
 
 
-def run_cfd_solver(
-    mesh_file: str,
-    velocity: float,
-    angle_of_attack: float,
-    max_iterations: int = 1000,
-    solver_backend: Literal["neuralfoil", "su2"] = "neuralfoil",
-    reynolds_number: float | None = None,
-    mach: float | None = None,
-    kinematic_viscosity: float = AIR_KINEMATIC_VISCOSITY,
-    speed_of_sound: float = SPEED_OF_SOUND,
-    n_crit: float = DEFAULT_N_CRIT,
-    xtr_upper: float = DEFAULT_XTR_UPPER,
-    xtr_lower: float = DEFAULT_XTR_LOWER,
-    model_size: Literal[
-        "xxsmall",
-        "xsmall",
-        "small",
-        "medium",
-        "large",
-        "xlarge",
-    ] = DEFAULT_MODEL_SIZE,
-    include_360_deg_effects: bool = DEFAULT_INCLUDE_360_DEG_EFFECTS,
-    turbulence_model: Literal["EULER", "NAVIER_STOKES", "RANS"] = "RANS",
-    cfl_number: float = 5.0,
-    low_mach_prec: bool = False,
-    convergence_residual: float = -6.0,
-    su2_timeout_seconds: int = 900,
-) -> dict:
-    """Run a CFD backend.
-
-    Args:
-        mesh_file: Path or filename of a mesh in the jobs workspace. Use `.msh`
-            placeholder meshes for NeuralFoil and `.su2` meshes for SU2. Use the
-            exact `mesh_file` returned by `generate_2d_mesh`.
-        velocity: Free-stream velocity in m/s.
-        angle_of_attack: Angle of attack in degrees.
-        max_iterations: Solver iteration limit. For SU2 this maps to `ITER`.
-        solver_backend: `neuralfoil` runs the fast surrogate; `su2` runs `SU2_CFD`
-            and requires a real `.su2` mesh.
-        reynolds_number: Optional chord Reynolds number override. If omitted, it is
-            computed from velocity, chord length, and `kinematic_viscosity`.
-        mach: Optional Mach number override. If omitted, it is computed from velocity
-            and `speed_of_sound`.
-        kinematic_viscosity: Fluid kinematic viscosity in m^2/s, used only when
-            `reynolds_number` is omitted.
-        speed_of_sound: Speed of sound in m/s, used only when `mach` is omitted.
-        n_crit: NeuralFoil transition amplification factor. Ignored by SU2.
-        xtr_upper: NeuralFoil forced upper-surface transition location, x/c in [0, 1].
-            Ignored by SU2.
-        xtr_lower: NeuralFoil forced lower-surface transition location, x/c in [0, 1].
-            Ignored by SU2.
-        model_size: NeuralFoil model size. Ignored by SU2.
-        include_360_deg_effects: Include NeuralFoil 360-degree extrapolation effects.
-            Ignored by SU2.
-        turbulence_model: SU2 solver family: `EULER`, `NAVIER_STOKES`, or `RANS`.
-            Ignored by NeuralFoil.
-        cfl_number: SU2 CFL number. Ignored by NeuralFoil.
-        low_mach_prec: Enable SU2 low-Mach preconditioning (`LOW_MACH_PREC=YES`).
-            Ignored by NeuralFoil.
-        convergence_residual: SU2 minimum residual target, e.g. -6.
-            Ignored by NeuralFoil.
-        su2_timeout_seconds: Wall-clock timeout for `SU2_CFD`. Ignored by NeuralFoil.
-    """
-    solver_backend, validation_error = member(
-        solver_backend,
-        "solver_backend",
-        SOLVER_BACKENDS,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    if solver_backend == "su2":
-        mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+def _run_cfd_solver(params: SolverRunParams) -> SolverResponse:
+    if params.solver_backend == "su2":
+        mesh_path = resolve_mesh_path(params.mesh_id, suffix=".su2")
     else:
-        mesh_path = resolve_in_workspace(mesh_file, suffix=".msh")
+        mesh_path = resolve_mesh_path(params.mesh_id, suffix=".msh")
         if mesh_path is None:
-            mesh_path = resolve_in_workspace(mesh_file, suffix=".su2")
+            mesh_path = resolve_mesh_path(params.mesh_id, suffix=".su2")
     if mesh_path is None:
-        expected = ".su2" if solver_backend == "su2" else ".msh or .su2"
-        return error(
-            f"Mesh not found in workspace: {mesh_file}",
+        expected = ".su2" if params.solver_backend == "su2" else ".msh or .su2"
+        return SolverResponse(
+            status="error",
+            message=f"Mesh not found: {params.mesh_id}",
             expected_mesh_suffix=expected,
-            solver_backend=solver_backend,
+            solver_backend=params.solver_backend,
             hint=(
-                "Call generate_2d_mesh first, then pass its mesh_file. "
-                "Do not guess filenames. For OpenWebUI agents, prefer "
-                "run_airfoil_workflow to avoid file handoff mistakes."
+                "Call generate_2d_mesh first, then pass its mesh_id. "
+                "Do not guess filenames. Prefer run_airfoil_workflow to avoid "
+                "file handoff mistakes."
             ),
         )
 
-    velocity, validation_error = positive_float(velocity, "velocity")
-    if validation_error:
-        return error(validation_error)
-
-    angle_of_attack, validation_error = finite_float(
-        angle_of_attack,
-        "angle_of_attack",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    _, validation_error = positive_int(max_iterations, "max_iterations")
-    if validation_error:
-        return error(validation_error)
-
-    turbulence_model, validation_error = member(
-        turbulence_model,
-        "turbulence_model",
-        {"euler", "navier_stokes", "rans"},
-    )
-    if validation_error:
-        return error(validation_error)
-    turbulence_model = turbulence_model.upper()
-
-    cfl_number, validation_error = positive_float(cfl_number, "cfl_number")
-    if validation_error:
-        return error(validation_error)
-
-    convergence_residual, validation_error = finite_float(
-        convergence_residual,
-        "convergence_residual",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    su2_timeout_seconds, validation_error = positive_int(
-        su2_timeout_seconds,
-        "su2_timeout_seconds",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    reynolds_number, validation_error = optional_positive_float(
-        reynolds_number,
-        "reynolds_number",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    if mach is not None:
-        if solver_backend == "neuralfoil":
-            mach, validation_error = finite_float(
-                mach,
-                "mach",
-                min_value=0.0,
-                max_value=MAX_SURROGATE_MACH,
-                max_inclusive=False,
-            )
-        else:
-            mach, validation_error = finite_float(mach, "mach", min_value=0.0)
-        if validation_error:
-            return error(validation_error)
-
-    kinematic_viscosity, validation_error = positive_float(
-        kinematic_viscosity,
-        "kinematic_viscosity",
-    )
-    if validation_error:
-        return error(validation_error)
-
-    speed_of_sound, validation_error = positive_float(speed_of_sound, "speed_of_sound")
-    if validation_error:
-        return error(validation_error)
-
-    n_crit, validation_error = positive_float(n_crit, "n_crit")
-    if validation_error:
-        return error(validation_error)
-
-    xtr_upper, validation_error = fraction(xtr_upper, "xtr_upper")
-    if validation_error:
-        return error(validation_error)
-
-    xtr_lower, validation_error = fraction(xtr_lower, "xtr_lower")
-    if validation_error:
-        return error(validation_error)
-
-    model_size, validation_error = member(model_size, "model_size", MODEL_SIZES)
-    if validation_error:
-        return error(validation_error)
-
     mesh_meta = mesh_metadata(mesh_path)
     if mesh_meta is None:
-        return error(
-            "Mesh metadata not found. A mesh must have a sibling metadata JSON file "
-            "or exactly one sibling NACA .dat geometry file."
+        return SolverResponse(
+            status="error",
+            message=(
+                "Mesh metadata not found. A mesh must have a sibling metadata JSON file "
+                "or exactly one sibling NACA .dat geometry file."
+            ),
         )
 
-    naca_code, validation_error = normalize_naca_code(mesh_meta.get("naca_code", ""))
-    if validation_error:
-        return error("Mesh metadata does not contain a valid NACA code.")
+    validated_mesh_meta, error_response = validate_mesh_metadata(mesh_meta)
+    if error_response:
+        return SolverResponse.model_validate(error_response)
 
-    chord_length, validation_error = positive_float(
-        mesh_meta.get("chord_length", 1.0),
-        "chord_length",
-    )
-    if validation_error:
-        return error(f"Invalid mesh metadata: {validation_error}")
-
-    reynolds_source = "input" if reynolds_number is not None else "computed"
+    reynolds_source = "input" if params.reynolds_number is not None else "computed"
     reynolds = (
-        reynolds_number
-        if reynolds_number is not None
-        else velocity * chord_length / kinematic_viscosity
+        params.reynolds_number
+        if params.reynolds_number is not None
+        else params.velocity * validated_mesh_meta.chord_length / params.kinematic_viscosity
     )
-    mach_source = "input" if mach is not None else "computed"
-    mach_value = mach if mach is not None else velocity / speed_of_sound
-    if solver_backend == "neuralfoil" and mach_value >= MAX_SURROGATE_MACH:
-        return error(
-            "Mach is outside this NeuralFoil PoC's supported range: "
-            f"Mach must be < {MAX_SURROGATE_MACH:.1f} (got {mach_value:.3f})."
-        )
+    mach_source = "input" if params.mach is not None else "computed"
+    mach_value = (
+        params.mach if params.mach is not None else params.velocity / params.speed_of_sound
+    )
 
-    if solver_backend == "su2":
-        job_id = uuid.uuid4().hex[:12]
-        work_dir = WORKSPACE / f"job_{job_id}"
-        su2_settings = SU2Settings(
-            turbulence_model=turbulence_model,
-            cfl_number=cfl_number,
-            convergence_residual=convergence_residual,
-            low_mach_prec=bool(low_mach_prec),
-            timeout_seconds=su2_timeout_seconds,
-        )
-        su2_result = run_su2_case(
+    if params.solver_backend == "su2":
+        return _submit_su2_job(
             mesh_path=mesh_path,
-            work_dir=work_dir,
-            mach=mach_value,
-            angle_of_attack=angle_of_attack,
+            mesh_meta={**mesh_meta, "mesh_id": mesh_meta.get("mesh_id", params.mesh_id)},
+            naca_code=validated_mesh_meta.naca_code,
+            chord_length=validated_mesh_meta.chord_length,
+            velocity=params.velocity,
+            angle_of_attack=params.angle_of_attack,
             reynolds=reynolds,
-            chord_length=chord_length,
-            max_iterations=max_iterations,
-            settings=su2_settings,
+            reynolds_source=reynolds_source,
+            mach_value=mach_value,
+            mach_source=mach_source,
+            kinematic_viscosity=params.kinematic_viscosity,
+            speed_of_sound=params.speed_of_sound,
+            max_iterations=params.max_iterations,
+            turbulence_model=params.turbulence_model,
+            cfl_number=params.cfl_number,
+            low_mach_prec=params.low_mach_prec,
+            convergence_residual=params.convergence_residual,
+            su2_timeout_seconds=params.su2_timeout_seconds,
         )
-        if su2_result.get("status") != "converged":
-            return su2_result
-
-        job = {
-            "status": "converged",
-            "is_converged": True,
-            "simulation_model": "SU2",
-            "solver_backend": "su2",
-            "mesh_solver_effective": True,
-            "cl": su2_result["cl"],
-            "cd": su2_result["cd"],
-            "cm": su2_result["cm"],
-            "cpmin": None,
-            "top_xtr": None,
-            "bot_xtr": None,
-            "naca_code": naca_code,
-            "chord_length": chord_length,
-            "velocity": velocity,
-            "aoa": angle_of_attack,
-            "reynolds": reynolds,
-            "reynolds_source": reynolds_source,
-            "mach": mach_value,
-            "mach_source": mach_source,
-            "kinematic_viscosity": kinematic_viscosity,
-            "speed_of_sound": speed_of_sound,
-            "mesh_file": su2_result["mesh_file"],
-            "source_mesh_file": str(mesh_path),
-            "mesh_metadata": mesh_meta,
-            "mesh_image_file": mesh_meta.get("mesh_image_file"),
-            "work_dir": su2_result["working_dir"],
-            "su2_config_file": su2_result["config_file"],
-            "su2_stdout_log": su2_result["stdout_log"],
-            "su2_stderr_log": su2_result["stderr_log"],
-            "su2_volume_file": su2_result.get("volume_file"),
-            "su2_surface_file": su2_result.get("surface_file"),
-            "turbulence_model": turbulence_model,
-            "cfl_number": cfl_number,
-            "low_mach_prec": bool(low_mach_prec),
-            "convergence_residual": convergence_residual,
-            "max_iterations": max_iterations,
-            "note": "SU2_CFD was used with a real SU2 mesh file.",
-        }
-        store_job(job_id, job)
-        return {
-            "status": "converged",
-            "job_id": job_id,
-            "is_converged": True,
-            "working_dir": su2_result["working_dir"],
-            "simulation_model": "SU2",
-            "solver_backend": "su2",
-            "mesh_solver_effective": True,
-            "cl": job["cl"],
-            "cd": job["cd"],
-            "cm": job["cm"],
-            "reynolds": reynolds,
-            "reynolds_source": reynolds_source,
-            "mach": mach_value,
-            "mach_source": mach_source,
-            "turbulence_model": turbulence_model,
-            "cfl_number": cfl_number,
-            "low_mach_prec": bool(low_mach_prec),
-            "convergence_residual": convergence_residual,
-            "su2_config_file": su2_result["config_file"],
-            "su2_volume_file": su2_result.get("volume_file"),
-            "su2_surface_file": su2_result.get("surface_file"),
-        }
 
     settings = NeuralFoilSettings(
-        n_crit=n_crit,
-        xtr_upper=xtr_upper,
-        xtr_lower=xtr_lower,
-        model_size=model_size,
-        include_360_deg_effects=bool(include_360_deg_effects),
+        n_crit=params.n_crit,
+        xtr_upper=params.xtr_upper,
+        xtr_lower=params.xtr_lower,
+        model_size=params.model_size,
+        include_360_deg_effects=params.include_360_deg_effects,
     )
 
     try:
         nf_result = run_neuralfoil(
-            naca_code,
-            angle_of_attack,
+            validated_mesh_meta.naca_code,
+            params.angle_of_attack,
             reynolds,
             mach_value,
             settings,
         )
     except Exception as e:
-        return error(f"NeuralFoil failed: {e}")
+        return SolverResponse(status="error", message=f"NeuralFoil failed: {e}")
 
     job_id = uuid.uuid4().hex[:12]
     work_dir = WORKSPACE / f"job_{job_id}"
@@ -738,21 +410,23 @@ def run_cfd_solver(
         "cpmin": float(nf_result["Cpmin"][0]),
         "top_xtr": float(nf_result["Top_Xtr"][0]),
         "bot_xtr": float(nf_result["Bot_Xtr"][0]),
-        "naca_code": naca_code,
-        "chord_length": chord_length,
-        "velocity": velocity,
-        "aoa": angle_of_attack,
+        "naca_code": validated_mesh_meta.naca_code,
+        "chord_length": validated_mesh_meta.chord_length,
+        "velocity": params.velocity,
+        "aoa": params.angle_of_attack,
         "reynolds": reynolds,
         "reynolds_source": reynolds_source,
         "mach": mach_value,
         "mach_source": mach_source,
-        "kinematic_viscosity": kinematic_viscosity,
-        "speed_of_sound": speed_of_sound,
-        "n_crit": n_crit,
-        "xtr_upper": xtr_upper,
-        "xtr_lower": xtr_lower,
-        "model_size": model_size,
-        "include_360_deg_effects": bool(include_360_deg_effects),
+        "kinematic_viscosity": params.kinematic_viscosity,
+        "speed_of_sound": params.speed_of_sound,
+        "n_crit": params.n_crit,
+        "xtr_upper": params.xtr_upper,
+        "xtr_lower": params.xtr_lower,
+        "model_size": params.model_size,
+        "include_360_deg_effects": params.include_360_deg_effects,
+        "mesh_id": mesh_meta.get("mesh_id", params.mesh_id),
+        "geometry_id": mesh_meta.get("geometry_id"),
         "mesh_file": str(mesh_path),
         "source_mesh_file": str(mesh_path),
         "mesh_metadata": mesh_meta,
@@ -764,232 +438,358 @@ def run_cfd_solver(
     }
     store_job(job_id, job)
 
-    return {
-        "status": "converged",
-        "job_id": job_id,
-        "is_converged": True,
-        "working_dir": str(work_dir),
-        "simulation_model": job["simulation_model"],
-        "solver_backend": "neuralfoil",
-        "mesh_solver_effective": False,
-        "cl": job["cl"],
-        "cd": job["cd"],
-        "cm": job["cm"],
+    return SolverResponse(
+        status="converged",
+        job_id=job_id,
+        is_converged=True,
+        simulation_model=job["simulation_model"],
+        solver_backend="neuralfoil",
+        mesh_solver_effective=False,
+        cl=job["cl"],
+        cd=job["cd"],
+        cm=job["cm"],
+        reynolds=reynolds,
+        reynolds_source=reynolds_source,
+        mach=mach_value,
+        mach_source=mach_source,
+        n_crit=params.n_crit,
+        xtr_upper=params.xtr_upper,
+        xtr_lower=params.xtr_lower,
+        model_size=params.model_size,
+        include_360_deg_effects=params.include_360_deg_effects,
+    )
+
+
+def _without_internal_paths(payload: dict) -> dict:
+    public = dict(payload)
+    for key in (
+        "config_file",
+        "geo_file",
+        "gmsh_command",
+        "mesh_file",
+        "stderr_log",
+        "stdout_log",
+        "surface_file",
+        "volume_file",
+        "work_dir",
+        "working_dir",
+    ):
+        public.pop(key, None)
+    return public
+
+
+def _update_job(job_id: str, updates: dict) -> dict:
+    _, existing = resolve_job(job_id)
+    job = dict(existing or {})
+    job.update(updates)
+    job["updated_at"] = _utc_now()
+    store_job(job_id, job)
+    return job
+
+
+def _run_su2_job_background(
+    *,
+    job_id: str,
+    mesh_path: Path,
+    work_dir: Path,
+    mach: float,
+    angle_of_attack: float,
+    reynolds: float,
+    chord_length: float,
+    max_iterations: int,
+    settings: SU2Settings,
+) -> None:
+    _update_job(
+        job_id,
+        {
+            "status": "running",
+            "is_converged": False,
+            "message": "SU2_CFD is running.",
+            "started_at": _utc_now(),
+        },
+    )
+
+    try:
+        su2_result = run_su2_case(
+            mesh_path=mesh_path,
+            work_dir=work_dir,
+            mach=mach,
+            angle_of_attack=angle_of_attack,
+            reynolds=reynolds,
+            chord_length=chord_length,
+            max_iterations=max_iterations,
+            settings=settings,
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            {
+                "status": "failed",
+                "is_converged": False,
+                "message": f"SU2_CFD failed before completion: {exc}",
+                "completed_at": _utc_now(),
+            },
+        )
+        return
+
+    if su2_result.get("status") != "converged":
+        _update_job(
+            job_id,
+            {
+                "status": "failed",
+                "is_converged": False,
+                "message": su2_result.get("message", "SU2_CFD did not converge."),
+                "solver_error": _without_internal_paths(su2_result),
+                "completed_at": _utc_now(),
+            },
+        )
+        return
+
+    _update_job(
+        job_id,
+        {
+            "status": "converged",
+            "is_converged": True,
+            "message": "SU2_CFD completed successfully.",
+            "cl": su2_result["cl"],
+            "cd": su2_result["cd"],
+            "cm": su2_result["cm"],
+            "mesh_file": su2_result["mesh_file"],
+            "su2_config_file": su2_result["config_file"],
+            "su2_stdout_log": su2_result["stdout_log"],
+            "su2_stderr_log": su2_result["stderr_log"],
+            "su2_volume_file": su2_result.get("volume_file"),
+            "su2_surface_file": su2_result.get("surface_file"),
+            "completed_at": _utc_now(),
+        },
+    )
+
+
+def _submit_su2_job(
+    *,
+    mesh_path: Path,
+    mesh_meta: dict,
+    naca_code: str,
+    chord_length: float,
+    velocity: float,
+    angle_of_attack: float,
+    reynolds: float,
+    reynolds_source: str,
+    mach_value: float,
+    mach_source: str,
+    kinematic_viscosity: float,
+    speed_of_sound: float,
+    max_iterations: int,
+    turbulence_model: str,
+    cfl_number: float,
+    low_mach_prec: bool,
+    convergence_residual: float,
+    su2_timeout_seconds: int,
+) -> SolverResponse:
+    job_id = uuid.uuid4().hex[:12]
+    work_dir = WORKSPACE / f"job_{job_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    job = {
+        "status": "submitted",
+        "is_converged": False,
+        "simulation_model": "SU2",
+        "solver_backend": "su2",
+        "mesh_solver_effective": True,
+        "message": "SU2_CFD job was submitted and will run in the background.",
+        "cl": None,
+        "cd": None,
+        "cm": None,
+        "cpmin": None,
+        "top_xtr": None,
+        "bot_xtr": None,
+        "naca_code": naca_code,
+        "chord_length": chord_length,
+        "velocity": velocity,
+        "aoa": angle_of_attack,
         "reynolds": reynolds,
         "reynolds_source": reynolds_source,
         "mach": mach_value,
         "mach_source": mach_source,
-        "n_crit": n_crit,
-        "xtr_upper": xtr_upper,
-        "xtr_lower": xtr_lower,
-        "model_size": model_size,
-        "include_360_deg_effects": bool(include_360_deg_effects),
+        "kinematic_viscosity": kinematic_viscosity,
+        "speed_of_sound": speed_of_sound,
+        "mesh_id": mesh_meta.get("mesh_id"),
+        "geometry_id": mesh_meta.get("geometry_id"),
+        "mesh_file": str(mesh_path),
+        "source_mesh_file": str(mesh_path),
+        "mesh_metadata": mesh_meta,
+        "mesh_image_file": mesh_meta.get("mesh_image_file"),
+        "work_dir": str(work_dir),
+        "turbulence_model": turbulence_model,
+        "cfl_number": cfl_number,
+        "low_mach_prec": bool(low_mach_prec),
+        "convergence_residual": convergence_residual,
+        "max_iterations": max_iterations,
+        "created_at": _utc_now(),
+        "updated_at": _utc_now(),
+        "note": "SU2_CFD runs asynchronously. Poll check_solver_results with this job_id.",
     }
+    store_job(job_id, job)
 
-
-def run_airfoil_workflow(
-    naca_code: str,
-    velocity: float,
-    angle_of_attack: float,
-    chord_length: float = 1.0,
-    n_points_per_side: int = 180,
-    normalize_geometry: bool = True,
-    mesh_density: Literal["coarse", "medium", "fine"] = "medium",
-    mesh_format: Literal["placeholder", "su2"] = "placeholder",
-    domain_size: float = 15.0,
-    wake_length: float = 20.0,
-    surface_points: int = 240,
-    boundary_layer_layers: int = 0,
-    first_cell_height: float | None = None,
-    growth_rate: float = 1.2,
-    target_y_plus: float | None = None,
-    reference_reynolds_number: float | None = None,
-    gmsh_timeout_seconds: int = 120,
-    solver_backend: Literal["neuralfoil", "su2"] = "neuralfoil",
-    reynolds_number: float | None = None,
-    mach: float | None = None,
-    max_iterations: int = 1000,
-    turbulence_model: Literal["EULER", "NAVIER_STOKES", "RANS"] = "RANS",
-    cfl_number: float = 5.0,
-    low_mach_prec: bool = False,
-    convergence_residual: float = -6.0,
-    su2_timeout_seconds: int = 900,
-) -> dict:
-    """Run geometry, mesh generation, and solver as one atomic MCP workflow.
-
-    Use this from OpenWebUI agents when possible. It avoids the common failure
-    mode where an agent invents or reuses a stale `geometry_file` or `mesh_file`
-    between separate tool calls.
-
-    Args:
-        naca_code: Supported NACA 4- or 5-digit code, e.g. `0012`, `2412`,
-            or `23012`. NACA 6-series codes are not supported yet.
-        velocity: Free-stream velocity in m/s.
-        angle_of_attack: Angle of attack in degrees.
-        chord_length: Chord length in meters.
-        n_points_per_side: Repaneled airfoil point count per surface.
-        normalize_geometry: Normalize the generated airfoil before scaling.
-        mesh_density: Mesh resolution preset.
-        mesh_format: `placeholder` for NeuralFoil or `su2` for Gmsh/SU2. If
-            `solver_backend="su2"`, this workflow automatically uses `su2`.
-        domain_size: Farfield radius in chord lengths for Gmsh/SU2 meshes.
-        wake_length: Wake/domain length scale in chord lengths for Gmsh/SU2 meshes.
-        surface_points: Maximum airfoil coordinate points used by Gmsh.
-        boundary_layer_layers: Number of Gmsh boundary-layer layers. Use `0` for
-            robust Euler smoke tests.
-        first_cell_height: Explicit first boundary-layer cell height in meters.
-        growth_rate: Boundary-layer growth ratio.
-        target_y_plus: Desired first-cell y+ when estimating first-cell height.
-        reference_reynolds_number: Reynolds number used with `target_y_plus`.
-        gmsh_timeout_seconds: Timeout for Gmsh.
-        solver_backend: `neuralfoil` or `su2`.
-        reynolds_number: Optional direct Reynolds number override.
-        mach: Optional direct Mach number override.
-        max_iterations: Solver iteration limit.
-        turbulence_model: SU2 solver family.
-        cfl_number: SU2 CFL number.
-        low_mach_prec: Enable SU2 low-Mach preconditioning (`LOW_MACH_PREC=YES`).
-        convergence_residual: SU2 convergence residual target.
-        su2_timeout_seconds: Timeout for `SU2_CFD`.
-    """
-    solver_backend, validation_error = member(
-        solver_backend,
-        "solver_backend",
-        SOLVER_BACKENDS,
-    )
-    if validation_error:
-        return error(validation_error)
-
-    mesh_format, validation_error = member(mesh_format, "mesh_format", MESH_FORMATS)
-    if validation_error:
-        return error(validation_error)
-
-    if solver_backend == "su2" and mesh_format == "placeholder":
-        mesh_format = "su2"
-
-    geometry = generate_airfoil_geometry(
-        naca_code=naca_code,
-        chord_length=chord_length,
-        n_points_per_side=n_points_per_side,
-        normalize_geometry=normalize_geometry,
-    )
-    if geometry.get("status") != "success":
-        return {
-            "status": "error",
-            "failed_step": "generate_airfoil_geometry",
-            "geometry": geometry,
-        }
-
-    mesh = generate_2d_mesh(
-        geometry_file=geometry["file_path"],
-        domain_size=domain_size,
-        mesh_density=mesh_density,
-        mesh_format=mesh_format,
-        wake_length=wake_length,
-        surface_points=surface_points,
-        boundary_layer_layers=boundary_layer_layers,
-        first_cell_height=first_cell_height,
-        growth_rate=growth_rate,
-        target_y_plus=target_y_plus,
-        reference_reynolds_number=reference_reynolds_number,
-        gmsh_timeout_seconds=gmsh_timeout_seconds,
-    )
-    if mesh.get("status") != "success":
-        return {
-            "status": "error",
-            "failed_step": "generate_2d_mesh",
-            "geometry": geometry,
-            "mesh": mesh,
-        }
-
-    solver = run_cfd_solver(
-        mesh_file=mesh["mesh_file"],
-        velocity=velocity,
-        angle_of_attack=angle_of_attack,
-        max_iterations=max_iterations,
-        solver_backend=solver_backend,
-        reynolds_number=reynolds_number,
-        mach=mach,
+    su2_settings = SU2Settings(
         turbulence_model=turbulence_model,
         cfl_number=cfl_number,
-        low_mach_prec=low_mach_prec,
         convergence_residual=convergence_residual,
-        su2_timeout_seconds=su2_timeout_seconds,
+        low_mach_prec=bool(low_mach_prec),
+        timeout_seconds=su2_timeout_seconds,
     )
-    if solver.get("status") != "converged":
-        return {
-            "status": "error",
-            "failed_step": "run_cfd_solver",
-            "geometry": geometry,
-            "mesh": mesh,
-            "solver": solver,
-        }
+    _SOLVER_EXECUTOR.submit(
+        _run_su2_job_background,
+        job_id=job_id,
+        mesh_path=mesh_path,
+        work_dir=work_dir,
+        mach=mach_value,
+        angle_of_attack=angle_of_attack,
+        reynolds=reynolds,
+        chord_length=chord_length,
+        max_iterations=max_iterations,
+        settings=su2_settings,
+    )
 
-    return {
-        "status": "converged",
-        "workflow": "generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
-        "job_id": solver["job_id"],
-        "geometry_file": geometry["file_path"],
-        "mesh_file": mesh["mesh_file"],
-        "working_dir": solver["working_dir"],
-        "solver_backend": solver_backend,
-        "geometry": geometry,
-        "mesh": mesh,
-        "solver": solver,
-        "next_step": (
+    return SolverResponse(
+        status="submitted",
+        job_id=job_id,
+        is_converged=False,
+        simulation_model="SU2",
+        solver_backend="su2",
+        mesh_solver_effective=True,
+        message=job["message"],
+        reynolds=reynolds,
+        reynolds_source=reynolds_source,
+        mach=mach_value,
+        mach_source=mach_source,
+        turbulence_model=turbulence_model,
+        cfl_number=cfl_number,
+        low_mach_prec=bool(low_mach_prec),
+        convergence_residual=convergence_residual,
+        next_step="Poll check_solver_results with this job_id until status is converged or failed.",
+    )
+
+
+def generate_airfoil_geometry(params: AirfoilGeometryParams) -> GeometryServiceResponse:
+    """Generate NACA airfoil geometry from validated workflow parameters."""
+    return _generate_airfoil_geometry(params)
+
+
+def generate_2d_mesh(params: MeshGenerationParams) -> MeshServiceResponse:
+    """Generate a 2D airfoil mesh from validated workflow parameters."""
+    return _generate_2d_mesh(params)
+
+
+def run_cfd_solver(params: SolverRunParams) -> SolverResponse:
+    """Run a CFD backend from validated workflow parameters."""
+    return _run_cfd_solver(params)
+
+
+def run_airfoil_workflow(params: AirfoilWorkflowParams) -> WorkflowRunResponse:
+    """Run geometry, mesh generation, and solver from validated workflow parameters."""
+    geometry = _generate_airfoil_geometry(params.to_geometry_params())
+    if geometry.status != "success":
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="generate_airfoil_geometry",
+            geometry=geometry,
+        )
+
+    mesh = _generate_2d_mesh(params.to_mesh_params(geometry_id=geometry.geometry_id))
+    if mesh.status != "success":
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="generate_2d_mesh",
+            geometry=geometry,
+            mesh=mesh,
+        )
+
+    solver = _run_cfd_solver(params.to_solver_params(mesh_id=mesh.mesh_id))
+    if solver.status not in {"converged", "submitted", "running"}:
+        return WorkflowRunResponse(
+            status="error",
+            failed_step="run_cfd_solver",
+            geometry=geometry,
+            mesh=mesh,
+            solver=solver,
+        )
+
+    next_step = (
+        "Poll check_solver_results with this job_id until status is converged or failed."
+        if solver.status in {"submitted", "running"}
+        else (
             "Call visualize_cfd_results with this job_id. Use plot_kind='dashboard' "
             "for a complete first visualization."
-        ),
-    }
+        )
+    )
+    return WorkflowRunResponse(
+        status=solver.status,
+        workflow="generate_airfoil_geometry -> generate_2d_mesh -> run_cfd_solver",
+        job_id=solver.job_id,
+        geometry_id=geometry.geometry_id,
+        mesh_id=mesh.mesh_id,
+        solver_backend=params.solver_backend,
+        geometry=geometry,
+        mesh=mesh,
+        solver=solver,
+        next_step=next_step,
+    )
 
 
-def check_solver_results(job_id: str = "") -> dict:
+def check_solver_results(params: CheckSolverResultsParams) -> SolverResponse:
     """Check solver status and retrieve aerodynamic coefficients.
 
     Args:
-        job_id: Exact job id returned by `run_cfd_solver` or `run_airfoil_workflow`.
+        params: Validated solver-result lookup parameters.
+            `job_id` must be the exact id returned by `run_cfd_solver`
+            or `run_airfoil_workflow`.
             This is required; the server does not choose a job automatically.
     """
-    if not str(job_id).strip():
-        return {
-            "status": "failed",
-            "message": "job_id is required. Pass the exact job_id returned by run_cfd_solver or run_airfoil_workflow.",
-        }
-
-    resolved_job_id, job = resolve_job(job_id)
+    resolved_job_id, job = resolve_job(params.job_id)
     if resolved_job_id is None or job is None:
-        return {
-            "status": "failed",
-            "message": f"Job not found: {job_id}",
-        }
+        return SolverResponse(status="failed", message=f"Job not found: {params.job_id}")
 
-    return {
-        "job_id": resolved_job_id,
-        "status": job["status"],
-        "is_converged": job["is_converged"],
-        "simulation_model": job.get("simulation_model", "NeuralFoil surrogate"),
-        "solver_backend": job.get("solver_backend", "neuralfoil"),
-        "mesh_solver_effective": job.get("mesh_solver_effective", False),
-        "cl": job["cl"],
-        "cd": job["cd"],
-        "cm": job["cm"],
-        "cpmin": job["cpmin"],
-        "transition_top_x_over_c": job["top_xtr"],
-        "transition_bot_x_over_c": job["bot_xtr"],
-        "reynolds": job["reynolds"],
-        "reynolds_source": job.get("reynolds_source", "computed"),
-        "mach": job["mach"],
-        "mach_source": job.get("mach_source", "computed"),
-        "n_crit": job.get("n_crit", DEFAULT_N_CRIT),
-        "xtr_upper": job.get("xtr_upper", DEFAULT_XTR_UPPER),
-        "xtr_lower": job.get("xtr_lower", DEFAULT_XTR_LOWER),
-        "model_size": job.get("model_size", DEFAULT_MODEL_SIZE),
-        "include_360_deg_effects": job.get(
+    result = SolverResponse(
+        job_id=resolved_job_id,
+        status=job.get("status", "unknown"),
+        is_converged=bool(job.get("is_converged", False)),
+        simulation_model=job.get("simulation_model", "NeuralFoil surrogate"),
+        solver_backend=job.get("solver_backend", "neuralfoil"),
+        mesh_solver_effective=job.get("mesh_solver_effective", False),
+        message=job.get("message"),
+        reynolds=job.get("reynolds"),
+        reynolds_source=job.get("reynolds_source", "computed"),
+        mach=job.get("mach"),
+        mach_source=job.get("mach_source", "computed"),
+        n_crit=job.get("n_crit", DEFAULT_N_CRIT),
+        xtr_upper=job.get("xtr_upper", DEFAULT_XTR_UPPER),
+        xtr_lower=job.get("xtr_lower", DEFAULT_XTR_LOWER),
+        model_size=job.get("model_size", DEFAULT_MODEL_SIZE),
+        include_360_deg_effects=job.get(
             "include_360_deg_effects",
             DEFAULT_INCLUDE_360_DEG_EFFECTS,
         ),
-        "turbulence_model": job.get("turbulence_model"),
-        "cfl_number": job.get("cfl_number"),
-        "convergence_residual": job.get("convergence_residual"),
-        "note": job.get("note"),
-    }
+        turbulence_model=job.get("turbulence_model"),
+        cfl_number=job.get("cfl_number"),
+        low_mach_prec=job.get("low_mach_prec"),
+        convergence_residual=job.get("convergence_residual"),
+        created_at=job.get("created_at"),
+        started_at=job.get("started_at"),
+        completed_at=job.get("completed_at"),
+        updated_at=job.get("updated_at"),
+        note=job.get("note"),
+        solver_error=job.get("solver_error") if job.get("status") == "failed" else None,
+        next_step=(
+            "Poll this endpoint again while status is submitted or running."
+            if job.get("status") in {"submitted", "running"}
+            else None
+        ),
+        cl=job.get("cl"),
+        cd=job.get("cd"),
+        cm=job.get("cm"),
+        cpmin=job.get("cpmin"),
+        transition_top_x_over_c=job.get("top_xtr"),
+        transition_bot_x_over_c=job.get("bot_xtr"),
+    )
+    return result

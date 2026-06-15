@@ -411,6 +411,7 @@ def render_visualization(
         f"Successfully generated '{plot_kind}' plot for job {job_id} (NACA{job['naca_code']}).",
         f"Conditions: alpha={job['aoa']} deg, V={job['velocity']} m/s, Re={job['reynolds']:.2e}, M={job['mach']:.3f}",
         f"Results at this alpha: CL={job['cl']:.4f}, CD={job['cd']:.4f}, CM={job['cm']:.4f}, L/D={ld:.1f}",
+        f" next using `/artifacts/{{artifact_id}}` to get the artifact image. )."
     ]
     if solver_backend == "su2":
         summary_lines.insert(

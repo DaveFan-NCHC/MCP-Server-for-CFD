@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from cfd_server.app.interfaces.mcp.server import main, mcp
+from cfd_server.app.application import app, main
 
 
-__all__ = ["main", "mcp"]
+__all__ = ["app", "main"]
 
 
 if __name__ == "__main__":

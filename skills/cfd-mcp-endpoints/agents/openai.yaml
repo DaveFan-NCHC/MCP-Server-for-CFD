@@ -1,4 +1,0 @@
-interface:
-  display_name: "CFD MCP Endpoints"
-  short_description: "Use the CFD MCP endpoints correctly."
-  default_prompt: "Use $cfd-mcp-endpoints to operate the mcp-server-for-cfd endpoints without guessing ids, paths, or response shapes."
